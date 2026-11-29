@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-11-28T00:41:11Z
+updated: 2026-11-28T12:41:04Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-28T09:48:17.758Z
+synced: 2026-11-29T09:49:59.496Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -57,7 +57,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->chore(deps): update rust crate vortex-scan to 0.95
  - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->chore(deps): update rust crate vortex-session to 0.95
  - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.9.0
- - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.28.0
+ - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.29.0
  - [ ] <!-- unlimit-branch=renovate/getrandom-0.x -->fix(deps): update rust crate getrandom to 0.4
  - [ ] <!-- unlimit-branch=renovate/reqwest-0.x -->fix(deps): update rust crate reqwest to 0.13
  - [ ] <!-- unlimit-branch=renovate/serde_jcs-0.x -->fix(deps): update rust crate serde_jcs to v0.4.0
@@ -256,8 +256,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `dtolnay/rust-toolchain stable@89b12181fb390509a0842a86cc55eeb8eb928c1d` → [Updates: `stable`]
  - `actions/create-github-app-token v1.12.0@d72941d797fd3113feb6b93fd0dec494b13a2547` → [Updates: `v3.4.0`]
- - `cargo-bins/cargo-binstall v1.23.0@b874e25ea559687bec77e281e9b271aa1367b624` → [Updates: `v1.28.0`]
- - `cargo-bins/cargo-binstall 1.23.0` → [Updates: `1.28.0`]
+ - `cargo-bins/cargo-binstall v1.23.0@b874e25ea559687bec77e281e9b271aa1367b624` → [Updates: `v1.29.0`]
+ - `cargo-bins/cargo-binstall 1.23.0` → [Updates: `1.29.0`]
 
 </details>
 
