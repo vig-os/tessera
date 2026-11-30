@@ -74,6 +74,10 @@ nix build   github:vig-os/tessera#wheel                   # the reproducible Pyt
 
 The `tessera-lean` package omits both vendor decoders and builds without libhdf5.
 
+The Nix package and development shell support Linux and Apple Silicon (`aarch64-darwin`).
+Intel macOS (`x86_64-darwin`) is unsupported by the pinned nixpkgs; see
+[#545](https://github.com/vig-os/tessera/issues/545).
+
 ### 5. Nix dev shell (contributors)
 
 The repository is Nix-managed; the dev shell pins the exact toolchain and every native dependency
