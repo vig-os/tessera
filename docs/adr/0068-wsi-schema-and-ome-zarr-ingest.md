@@ -167,17 +167,44 @@ Under ADR-0056 §6a and ADR-0058, the chosen input reader is an **in-tree** Zarr
 adapters in `tessera-ingest::ome_zarr`, not the array writer's `zarrs` reader. Its recipe value is:
 
 ```json
-{"name": "tessera/ome-zarr", "features": "blake3:<mechanically-derived-ome-zarr-lane-digest>"}
+{
+  "name": "tessera/ome-zarr",
+  "features": "blake3:<mechanically-derived-ome-zarr-lane-digest>",
+  "backends": {"flate2": "zlib-rs"}
+}
 ```
 
 This is the existing in-tree `Decoder::NPZ` convention: `version_of = None`, `lane = Some("ome-zarr")`.
 Do not invent a reader-library version or use Tessera's release number as one. The producer already records the
-Tessera build/commit. The lane digest pins the resolved source/version of every decode-relevant dependency,
-including JSON parsing and each codec's transitive closure; the source codec configuration is separately sealed.
-Use `linked` and the existing per-lane decode-path classification gate, not a maintainer-typed digest or a new
-build-script cache. Do not claim that today's lock-derived digest captures all unified Cargo features: the
-feature-matrix proof below enforces that boundary. Reject user overrides. An unrelated lane's decoder value must
-remain unchanged when `ome-zarr` is enabled.
+Tessera build/commit. The source codec configuration is separately sealed. `backends` is an additional recipe
+fact, emitted by the lane under the checked backend invariant below, not a user assertion or an inspection of
+`flate2`'s requested features. It names the implementation actually selected for both standalone gzip and Blosc
+zlib streams. A dependency alias or a request for `miniz_oxide` does not establish that implementation.
+
+**Digest coverage requires a mechanism change.** Today `decode_path::lane_roots` discovers only `dep:` entries;
+it cannot discover the non-optional `flate2` already used by NIfTI, and it ignores `flate2/zlib-rs` forwarding.
+Extend it to union discovered optional roots with **declared non-optional roots** per lane in package metadata,
+for example `[package.metadata.tessera.decode-roots]` with
+`ome-zarr = ["flate2", "serde_json", "zstd", "blusc"]`. These are actual Cargo dependency keys, not version
+strings. Resolve workspace dependencies and renamed package keys to locked package identities before traversing
+their dependency closures. Validate declarations against Cargo.toml, reject unresolved/ambiguous roots, and include
+the closure of each root regardless of how it was enabled. This brings the shared `flate2`, selected `zlib-rs`,
+Blosc codec dependencies and JSON parser into the lane's classified, sealed pre-image. Resolve duplicate versions
+by dependency edges, never by bare crate name or by dropping a copy.
+
+Use `linked`'s compiled-in lock/manifest inputs to derive that pre-image; extend its inputs for the metadata
+rather than adding a cached build-script string. The pre-image includes package version/source identities for
+all decode-relevant packages and a versioned backend-selection tag `flate2=zlib-rs`; hash the tag and emit the
+matching `backends` value from the same declaration. This is not a claim that the lockfile reveals effective
+features. The future Gate B backend check below proves the tag matches every supported resolved build; builds
+that fail it must not be released or used to author WSI. Pinning one backend avoids needing runtime backend
+introspection that flate2 does not expose. Reject user overrides. Other lanes' pre-images remain byte-identical.
+
+Negative controls for the root mechanism: remove `flate2` from the declared roots and require coverage validation
+to fail (the independent required-decoder assertion must still name it). Change only the locked `zlib-rs` version
+in a synthetic resolution and require the OME-Zarr pre-image and recipe digest to change. The same test pins
+`flate2` itself; a digest over a closure that never reaches either crate must fail. Add unrelated optional roots
+and require unaffected lane digests to remain equal. This work is split into steps 6a/6b before recipe emission.
 
 Separately require `generation.config.upstream_conversion`: bioformats2raw and Bio-Formats versions, selected
 series, exact conversion options, libjpeg implementation/version when used, source codec and output Zarr codec
@@ -211,14 +238,39 @@ is implementation work, not today's build surface. Extend core only for schema/b
 encoding and sealing remain in `tessera-io`. This lane introduces no Arrow dependency.
 
 **Codec implementation choice.** Parse the supported Zarr metadata, chunk grid/keys, bytes/endian and transpose
-stages in-tree, then feed direct decompression adapters. Gzip uses `flate2` with its explicit `miniz_oxide` backend;
-plain zstd uses the already locked `zstd` with no additional features. Blosc uses the decode APIs of the separate
-pure-Rust [`blusc` 0.0.7](https://docs.rs/blusc/0.0.7/blusc/) dependency (exact implementation pin), including its
+stages in-tree, then feed direct decompression adapters. **Pin the effective flate2 backend to `zlib-rs`** for
+all supported WSI builds. `cargo tree --locked --offline -e features -i flate2` in `tessera/` confirms the current
+workspace resolves flate2 1.1.9 with `zlib-rs` enabled by Parquet's `flate2-zlib-rs` and ZIP's
+`deflate-flate2-zlib-rs`, even though `rust_backend`/`miniz_oxide` are also enabled. Its `src/ffi/mod.rs` selects
+C when `any_c_zlib` is enabled, otherwise zlib-rs when `zlib-rs` is enabled; miniz requires `not(any_zlib)`.
+Thus gzip and Blosc's flate2 both use **zlib-rs**, not miniz, on that graph.
+
+Make the future `ome-zarr` feature explicitly forward `flate2/zlib-rs` so a reduced build also selects zlib-rs;
+this is legal for a non-optional dependency, unlike `dep:flate2`. Accept the shared flate2 package, but not an
+unconstrained backend choice: Gate B must require `zlib-rs` present and `any_c_zlib` absent in every supported
+WSI feature/target configuration. Miniz may remain compiled as a dependency; it is not the selected implementation.
+A conflicting C-backend request fails the gate before WSI authoring; it must not silently keep the zlib-rs recipe
+tag. Decode fixtures compare reduced/default/SQL/future-full builds. This restriction is part of the supported
+build contract, not a claim that Cargo can make additive features mutually exclusive.
+
+Plain zstd uses the already locked `zstd` with no additional features. Blosc uses the decode APIs of the separate
+[`blusc` 0.0.7](https://docs.rs/blusc/0.0.7/blusc/) dependency (exact implementation pin), including its
 shuffle/bitshuffle handling and lz4/zlib/zstd/blosclz decode paths. Its published dependency graph uses `zrip` for
-zstd rather than the writer's `zstd-sys`; it does not enable `zarrs` features. Pin its transitive decode closure in
-the lockfile and recipe. Reject unsupported codec/filter combinations before decoding; never invoke these
-libraries' compression APIs in the writer. Cross-implementation reference fixtures are mandatory before accepting
-the Blosc adapter; choosing a library is not evidence that all requested profiles already pass.
+zstd rather than the writer's `zstd-sys`; its zlib path shares the flate2 backend pinned above. It does not enable
+`zarrs` features. Pin its transitive decode closure in the lockfile and recipe. Reject unsupported codec/filter
+combinations before decoding; never invoke these libraries' compression APIs in the writer.
+
+Retain blusc for its Rust decoding implementation and avoidance of native Blosc codec linkage, with explicit
+costs: `lz4_flex ~0.12` cannot unify with the locked 0.13.1, so both copies remain and the Blosc lane digest must
+include its 0.12 copy. Its archive also declares a dead `pkg-config` build dependency despite having no build
+script: this is a Rust decoder, not a dependency graph free of build tooling. Record and audit that dependency;
+do not silently patch it out or describe the whole dependency closure as pure Rust. Its 0.0.x maturity and small
+release history add maintenance and correctness risk; the exact pin limits accidental changes, not defects.
+Require generated C-Blosc reference fixtures for every accepted compressor/shuffle profile, cross-arch equality,
+malformed-input tests and bounded-output checks before accepting the adapter. If it fails those gates, block the
+adapter and revisit the library decision; neither profile drops nor a native fallback are implicit. A custom
+Blosc decoder is rejected because implementing and maintaining its framing/filters/codecs would expand this
+project's correctness burden. Native bindings remain the rejected alternative explained below.
 
 The shared writer `zarrs` stays at its current pin with only `pcodec` and `zstd` explicitly enabled. Do not enable
 its gzip/blosc features, alias the same crate under another dependency name, or assume an alias avoids Cargo
@@ -236,7 +288,12 @@ Native Blosc bindings are rejected here to avoid another C codec/linkage surface
    must contain no new edge enabling `zarrs` gzip/blosc or changing `pco`, `zstd`, `zstd-safe`, `zstd-sys` or other
    encoder features. Add a negative control enabling `zarrs/gzip`: the comparison must fail even if goldens happen
    to stay equal. Regenerate reviewed inverse snapshots; never refresh away an effective-feature mismatch.
-3. Gate A compares existing array/table corpus payloads and content hashes, including pcodec and zstd writer
+3. Extend the same gate with a decoder-backend check: derive flate2's selected backend using the pinned release's
+   actual precedence from the resolved features, require zlib-rs, and compare that result with the recipe tag.
+   Negative controls enable a C backend (which takes precedence) or remove zlib-rs in a reduced synthetic graph;
+   both must fail before recipe emission. Version changes require re-auditing flate2's precedence. Do not infer
+   the selected backend from requested features or the mere presence of miniz in the lockfile.
+4. Gate A compares existing array/table corpus payloads and content hashes, including pcodec and zstd writer
    cases, across off/on, SQL and future-full builds. Also compare new WSI fixtures across enabled configurations.
    Fixture counts must be nonzero. Any encoder-closure or content change blocks the adapter, not an excuse to
    regenerate writer goldens. A dependency that fails isolation needs a new design decision before it lands.
@@ -309,12 +366,14 @@ are generated from small checked-in recipes. These are proposed sub-issues, not 
 | 5b | Direct gzip/zstd adapters (350) | 5a | Reference pixels, corrupt/truncated chunks refused |
 | 5c | Blosc adapter (400) | 5a | Reference profiles, shuffle/bitshuffle, limits and bad headers |
 | 5d | Encoder feature-isolation gate (400) | 5b, 5c | Paired encoder closures equal; gzip negative control fails |
-| 6 | Per-lane decoder identity (300) | 5d | Derived digest covers codecs; unrelated lanes unchanged |
-| 7 | Conversion attestation/inventory (350) | 3, 6 | Missing parent/facts and store mutation fail |
+| 6a | Declared-root resolution (350) | 5d | Non-optional/aliased roots; duplicate LZ4 resolved by edges |
+| 6b | Decoder coverage and backend gates (400) | 6a | Missing root, changed zlib-rs and backend controls fail |
+| 6c | Per-lane recipe emission (300) | 6b | Digest/backend tag agree; unrelated lanes unchanged |
+| 7 | Conversion attestation/inventory (350) | 3, 6c | Missing parent/facts and store mutation fail |
 | 8 | Bounded staging to encoder (400) | 5d | Fixed chunks, exact u8, atomic publication |
 | 9 | Multi-level orchestration (350) | 2, 3, 7, 8 | N levels → N arrays; no rebuild/siblings |
 | 10 | Pyramid lifecycle integration (300) | 2, 9 | Group reads, level-0 cascade and orphan hints (#956) |
-| 11 | Corpus and CI integration (400) | 6, 9, 10 | Cross-arch/feature/worker hashes and negative controls |
+| 11 | Corpus and CI integration (400) | 6c, 9, 10 | Cross-arch/feature/worker hashes and negative controls |
 | 12 | Primitive CLI/spec extension (350) | 4a, 9, 11 | Add `--from ome-zarr`, `--product` and source/spec inputs |
 | 13 | Inspect and WSI cookbook (300) | 10, 12 | mpp/frames, future command examples, actionable errors |
 
