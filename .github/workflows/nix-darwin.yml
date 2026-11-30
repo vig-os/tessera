@@ -44,6 +44,12 @@ jobs:
         run: nix build -L .#tessera
       - name: Enter development shell
         run: nix develop -c cargo --version
+      - name: Check development shell HDF5 root
+        run: |
+          nix develop -c sh -eu -c '
+            test -f "$HDF5_DIR/include/H5pubconf.h"
+            test -f "$HDF5_DIR/lib/libhdf5.dylib"
+          '
       - name: Smoke test and inspect HDF5 linkage
         run: |
           result/bin/tessera --version
