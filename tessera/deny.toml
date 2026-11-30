@@ -7,6 +7,15 @@
 version = 2
 yanked = "warn"
 ignore = [
+    # curve25519-dalek 4.1.3 — AVX-512 arithmetic bug. Its ifma module requires cfg(nightly)
+    # (build.rs / src/backend/vector/mod.rs); stable x86_64 uses AVX2, ARM/wasm use serial.
+    # tessera/rust-toolchain.toml selects stable: flake.nix uses it for Nix binaries, the wheel's
+    # extension and wasm; cargo-dist builds that workspace without a nightly override. No build
+    # channel supplies cfg(nightly) or enabling RUSTFLAGS. Thus the affected code is not compiled.
+    # No full upgrade: even age 0.12.1 requires curve25519-dalek ^4 / x25519-dalek ^2.
+    # Upstream: https://github.com/str4d/rage/issues/657. Remove after the graph can use >=5.1.0;
+    # recheck before toolchain/backend changes. Evidence and exit criteria: vig-os/tessera#1057.
+    "RUSTSEC-2026-0620",
     # paste v1.0.15 — UNMAINTAINED (not a vulnerability). A compile-time-only proc-macro pulled
     # transitively by zarrs/pcodec (zarrs_plugin/_data_type/_codec); "no safe upgrade available"
     # since zarrs depends on it. No runtime attack surface. Revisit when zarrs drops paste.
