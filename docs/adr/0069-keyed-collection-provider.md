@@ -36,13 +36,45 @@ and any admitted memory source. All scans, `get_many`, key joins, key `IN` looku
 fresh context on each execution, never at preparation. An explicit version without a writer source reads sealed
 members only; attaching a source requires its declared parent version to match that entry.
 
-Admission uses repository read protection coordinated with ADR-0067's one writer lock: resolve and root all
-selected versions before releasing protection. Use its durable pin mechanism for the version roots, with
-collision-free internal names and explicit cleanup on normal completion, cancellation and error. A crashed query
-can leave pins; stale-pin discovery and explicit removal must be documented, never guessed from elapsed time.
-Pins protect recursive members against gc and #906 retention. Fragment and memory handles independently keep
-their bytes alive through flush, seal and compaction, as #910 requires. Missing or wrong-kind members, failed
-verification, or an unavailable requested watermark refuse the statement, never a smaller result.
+**Proposed repository primitive: a shared GC lease, not a durable statement pin.** Today's repository readers
+take no lock (`tessera-io/src/repo.rs:36`); `set_pin`/`remove_pin` take the exclusive writer lock and fsync.
+Neither supplies the read protection needed here. Add a separate, stable `gc.lock` file, created durably at
+repository initialization. Admission opens it **read-only** and acquires an OS shared `flock` before resolving
+any ref or address. The statement retains that open-file lease until all scans, functions and asynchronous
+read tasks have stopped, including cancellation and errors. No ref is written, no fsync is performed, and no
+writer lock is acquired by statement admission. Multiple readers, including separate processes, share the lease.
+
+Every repository reclamation path, including gc and future #906 retention deletion, must acquire `gc.lock`
+exclusively **before** the existing writer lock and hold both throughout marking and sweeping. Ordinary commits,
+ref advances and pin operations keep only the existing writer lock; they can proceed while statements hold
+leases. No path holding the writer lock may wait for the GC lease: reclaim is a separate operation. Thus once
+a reader holds its lease, every object it resolves stays present, even if its lineage is forgotten or compacted.
+The lease protects the whole repository's objects, not only the selected roots; member closure remains checked.
+Fragment and memory handles separately retain bytes outside the repository through flush/seal (#910).
+
+Both admission and reclamation use nonblocking lease acquisition: a conflicting holder returns a typed
+`SnapshotBusy` or `GcBusy` error before resolving refs or making changes. There are no automatic retries or
+expiry guesses. A collector holding the exclusive lease rejects new statements, including while it waits for the
+writer lock;
+there is no latency bound on that interval, but admission does not queue behind it. A long-running reader can
+indefinitely defer all reclamation; operator-triggered
+gc must report this cost. The OS releases the lease when the last descriptor closes, including after a crash;
+use close-on-exec, do not pass handles to child processes, and account for inherited descriptors after fork.
+Independent statements use independent open-file descriptions, so dropping one cannot unlock another's lease.
+
+This is a **repository layout 3 proposal**, extending ADR-0067 D1 with the required `gc.lock` file and marker
+`tessera-repository 3`. `open` refuses a missing/nonregular lock file or any other layout; it never creates or
+repairs one on a read. The file is never replaced or unlinked during repository use. Layout-2 tools cannot
+participate safely and must refuse layout 3; no compatibility path or migration verb is introduced. This adds
+no ref namespace, reserved name or prefix: ADR-0067's user pins remain solely durable user-selected gc roots.
+A read-only repository mount works when its local filesystem supports shared `flock` on a read-only descriptor;
+no writable registration directory is required. As with the writer lock, the contract excludes NFS and other
+filesystems without coherent local advisory locking. Unsupported locking refuses snapshot admission, never
+silently downgrades protection. Object-store reader coordination needs a separately accepted protocol under
+issue #288 before concurrent reclamation there is supported.
+
+Missing or wrong-kind members, failed verification, or an unavailable requested watermark refuse the statement,
+never a smaller result. Leases preserve storage lifetime, not a global transaction cut or new integrity promise.
 
 For an open writer, acquiring an entry must atomically capture its published sealed version and its committed
 suffix through W. Flush publication cannot create a gap or duplicate coverage: commits represented by a sealed
@@ -51,9 +83,10 @@ lifetime; a later flush can publish another `current` without changing it. This 
 requirement, not permission to infer order from timestamps or read a mutable stage directory.
 
 A two-collection statement always has one fixed entry per collection. Across writers the context records a
-**vector of watermarks**, not a claimed global transaction. Within one repository, the selected sealed refs can
-be captured under one lock; that alone does not synchronize independent writers' memory. Cross-writer atomic
-admission remains an owner question below. Without an explicit coordinator token, requesting a globally atomic
+**vector of watermarks**, not a claimed global transaction. Even within one repository, refs are resolved
+once each and may straddle a concurrent publication: the GC lease prevents deletion, not ref advancement.
+It does not synchronize independent writers' memory. Cross-writer atomic admission remains an owner question below.
+Without an explicit coordinator token, requesting a globally atomic
 cut is refused; ordinary per-collection consistency is named in the query contract.
 
 ## D2 — One logical schema and one visibility resolver
@@ -64,6 +97,20 @@ deltas have the validated #781 operation envelope over S. The provider checks ke
 nullability, base compatibility and operation validity before returning rows. It exposes S, not operation or
 source bookkeeping columns. Delete payload absence must follow the operation contract, not fabricated SQL NULLs.
 No implicit widening, column union or silent dropping of incompatible members is allowed.
+
+**Nested collections:** ordinary cohort registration refuses a keyed collection at any nesting depth with a
+`KeyedCollectionInCohort` error naming the member path, before any rows. ADR-0062 §6's depth-first flattening
+must inspect collection kind/schema before descending; it cannot flatten a keyed collection into raw base and
+deltas, even if the selected columns happen to match. Callers register that keyed collection explicitly through
+this resolver and join/union its resolved relation themselves. This keeps ordinary cohorts' schema and row-count
+contract simple and prevents bypassing deletes. Automatic routing through the resolver was considered; it would
+require nested snapshot dependencies, logical statistics and explicit key scopes, so it is not implicit here.
+
+Resolve visibility **per logical table across all its leaves and all admitted sources**, never independently
+per leaf. Reuse [ADR-0064](0064-logical-tables-over-numbered-leaves.md) and
+`LogicalTableView` (`tessera-io/src/multiblock.rs:39`) to identify each member product's ordered logical table.
+Leaves remain physical scan/pruning units; keys can move between leaves after compaction, so leaf positions
+cannot define visibility or precedence. A delete in one delta leaf must hide a base row in another leaf.
 
 The engine-neutral resolver belongs in `tessera-io`; `tessera-query` adapts it to DataFusion, preserving ADR-0062's
 crate boundary. Source adapters supply immutable Arrow batches, declared source identity, coverage and precedence.
@@ -131,7 +178,10 @@ keys is rejected. An exact implementation may exhaust visible candidates or use 
 a fixed overfetch multiplier proves neither completeness nor k surviving rows.
 
 `neighbours` requires explicit direction, edge type/predicate, hop bound and seed-inclusion choice. It returns
-distinct reachable keys, deduplicated across paths, with cycles bounded by the hop limit. A predicate on returned
+distinct reachable keys, deduplicated across paths, emitted in ascending canonical declared-key order (#780).
+This requires sorting/accounting the result, not promising traversal-discovery order. Cycles are bounded by
+the hop limit. With seed inclusion disabled, seed keys are never emitted, even if reached again through a cycle;
+they can still be traversed. With inclusion enabled they are emitted once, including hop 0. A predicate on returned
 nodes is applied after reachability unless explicitly declared as a traversal barrier; those are different
 operations. SQL joins can later create multiplicity, but paths must not duplicate a node in a ranking candidate
 set. Edge collections and referenced node collections are separate declared snapshot dependencies.
@@ -170,14 +220,14 @@ Exceeding a cap is an actionable resource error, never truncation. Numeric defau
 ADR-0062 §3 still bounds the physical scan's rows in flight. It does not bound the newest-per-key map, graph
 visited set, exact ranking candidates or cache correction. Charge those allocations and retained sources to a
 statement budget with a declared byte cap; shared buffers are accounted once. Until spill is explicitly
-implemented and verified, exceeding the budget returns a resource error and releases pins/handles. Do not claim
+implemented and verified, exceeding the budget returns a resource error and releases leases/handles. Do not claim
 constant RSS because deltas are usually small. #904's chain limit bounds chain length, not key width or bytes.
 DataFusion's memory pool must include the adapter's allocations rather than hide an untracked hash map.
 
 Sealed reads retain ADR-0062 §7's integrity modes and limits; fragment reads check born digests under #910.
 Caller buffers are schema-validated, not represented as sealed or signed data. Cancellation and source errors
 terminate execution and release resources; streamed rows before an error are not a successful complete result.
-Exact correction can cost a full candidate scan and text-statistics recomputation. Statement pins can delay gc;
+Exact correction can cost a full candidate scan and text-statistics recomputation. Statement leases can defer all gc;
 large overlays and long graph traversals can exhaust the declared budget. These costs belong in public query docs.
 
 ## Required primitives and existing owners
@@ -190,7 +240,8 @@ These are requirements with tracked owners, not claims that the proposed integra
 | Declared keys, keyed references and encoded lookup | #780, #903 | One key comparator and lookup path |
 | Base/deltas, operation semantics and compaction | #781 | Consume its validated format |
 | Small-row layout, chain limits and retention | #904, #906 | No adaptive layout; pins outrank retention |
-| Collection refs, member closure, history and pins | #947, ADR-0067; #946 | One repository versioning story |
+| Collection refs, closure, history, user pins | #947, ADR-0067; #946 | One versioning story |
+| Snapshot GC lease and layout 3 | #944, this D1 | New mechanism; not implemented by #947 |
 | Durable small commits and cost proof | #905, #911; #798, #907 | No second commit point designed here |
 | Committed unsealed snapshot and taps | #910, #794, #908 | Taps alone are not snapshot protection |
 | Wide row-aligned vector columns | #768 | Shared by kit embeddings and dogplet-histo embeddings |
@@ -220,6 +271,23 @@ remain kit's responsibility (ADR-0067 D9); this provider only evaluates the supp
 | Unbounded delta hash map or assumed-small overlays | Rejected: no honest memory contract |
 | Transparent compatibility layer for earlier layouts | Rejected: alpha requires a correct declared model |
 
+### Snapshot protection alternatives and costs
+
+| Option | Decision | Latency / read-only | Crash / multi-process |
+|---|---|---|---|
+| Shared OS GC lease | Chosen; repo-wide protection | One lock; read-only; busy errors | OS cleanup; local processes |
+| Durable statement pins | Reject; writes per SELECT | Writer lock + fsync; no read-only | Stale roots; namespace |
+| In-process registry | Reject; misses other readers | Cheap; read-only | Crash clears; one process |
+| Persistent epochs | Reject; needs coordinator | Writable registration | Crash fencing across processes |
+| GC grace period | Reject; query can outlast it | No admission writes | Live reader can lose objects |
+| Shared writer lock | Reject; blocks commits | Read-only; writers stall | OS cleanup; local processes |
+
+The chosen lease deliberately trades reclamation concurrency for simple, provable read-only and multi-process
+correctness. It creates no durable roots or statement names. Per-object reader registration could permit gc
+beside queries, but requires a separately designed writable coordinator and crash fencing; it is not silently
+assumed to exist. A repository-wide lease also has an admission cost during gc: explicit busy errors rather
+than hidden retry latency. Existing user pins retain ADR-0067's durable retention/history meaning.
+
 ## Conformance fixtures and implementation proof
 
 These are required future executable tests under #944, not tests claimed to run in this design-only change.
@@ -228,7 +296,9 @@ codes. Compare with a simple independent full replay and exhaustive scoring orac
 
 | Test | Fixture and assertion | Criterion |
 |---|---|---|
-| Snapshot reuse | Aliases and functions share pins during publication | D1 / #944 |
+| Snapshot reuse | Aliases and functions share versions and lease during publication | D1 / #944 |
+| Nested keyed cohort | Reject keyed member at depth 1 and 3 before flattening or rows | D2 / #944 |
+| Logical table scope | Delta delete/upsert in another leaf hides old base key | D2 / ADR-0064 |
 | Schema modes | Union rejects mismatch; keyed envelope resolves S; malformed delta refuses | D2 / #944 |
 | No resurrection | a becomes done, b deleted; filter open with pruning returns neither | D3 / #944 |
 | Key pruning | Key, IN and join counters show only covering chunks read | D2–D3 / #781, #903 |
@@ -239,11 +309,25 @@ codes. Compare with a simple independent full replay and exhaustive scoring orac
 | Two collections | Join while flush and compaction publish; one captured version/watermark per side | D1 / #944 join |
 | Private delta | Overlay equals committed oracle; other statement unaffected; no writes | D5 / #944 |
 | Overlay caches | Correct changed keys or refuse; count sealed key pruning | D3–D5 / #944 |
-| Lifetime/budgets | gc, flush, cancellation, stale pins, cap rejection; retained bytes live | D1 / #910 |
+| Lifetime/budgets | gc, flush, cancellation, cap rejection; retained bytes live | D1 / #910 |
+| GC lease | Read-only and cross-process leases block gc, not commits; crash releases | D1 / #944 |
+
+The GC fixture uses deterministic gates in separate processes: admit a read-only snapshot, use a writable
+handle to forget its lineage and publish a compaction, then assert gc returns `GcBusy` without deleting anything
+and an ordinary commit still
+completes. Drop one of two independent leases; gc stays busy until the other and all its read tasks stop. Kill
+the reader process and assert gc can acquire the lease after its last descriptor closes, with no stale records.
+In the reverse order, hold gc's exclusive lease and assert admission returns `SnapshotBusy` before any ref read.
+Instrument filesystem mutations to prove SELECT creates no files, changes no pins and issues no fsync; test
+missing lock files, unsupported locking, read-only mounts and old-layout refusal. The layout marker and lock
+file must survive initialization crash injection together; an incomplete repository is refused, never repaired
+by SELECT. The nested-cohort fixtures include a deleted key and a projection omitting `op`, so schema coincidence
+cannot bypass the refusal. Graph fixtures assert canonical key order independently of path-discovery order.
 
 The hybrid fixture uses visible nodes a,b,c,d with vector distances 0,1,2,3 to the query; P rejects b and accepts
-a,c,d. Nodes s and x have no scorable vectors. Directed edges s→b, s→c, s→x, x→c, a→d and b→c use seed exclusion
-and hop bound 2. For k=1,
+a,c,d. The traversal seed is s for eligible-set and expand-then-rank. Nodes s and x have no scorable vectors.
+Directed edges s→b, s→c, s→x, x→c, a→d and b→c use hop bound 2 and seed exclusion: seed keys are never emitted,
+including when the cycle c→s reaches s again. Seed-then-expand instead uses the ranked seed a. For k=1,
 eligible-set returns c, seed-then-expand starts at a and returns d, expand-then-rank cuts to b then P returns
 empty. Add a deleted edge s→a, an obsolete row scoring ahead of a, tied candidates resolved by key, and a cycle
 c→s. The oracle must replay these changes before enumerating paths and scoring. BM25 and nested text/vector cuts
@@ -255,22 +339,31 @@ All steps remain under #944 unless a primitive's existing owner is named. Each i
 of **at most 400 changed lines including tests and documentation**; split further before implementation if needed.
 No step bypasses prerequisite #666–#668, #780, #781, or ADR-0067's required repository primitives.
 
-1. Snapshot context types, explicit dependency registration and alias-reuse tests (≤300 lines).
-2. Repository admission roots using ADR-0067 pins, cleanup API and cancellation tests (≤350 lines).
-3. Writer snapshot adapter and atomic sealed/suffix coverage tests, after #905/#910 (≤400 lines).
-4. Logical schema/envelope validation and ordinary-union refusal tests (≤300 lines).
-5. Shared precedence and newest-operation resolver plus replay oracle (≤400 lines).
-6. Base anti-join, safe projection/limit behavior and overwritten/deleted regression (≤350 lines).
-7. Key-demand routing to #903, pruning counters and keyed joins/IN tests (≤350 lines).
-8. Budget accounting, cap failures, retained-buffer accounting and resource docs (≤350 lines).
-9. Caller-delta admission, private lifetime and commit-equivalence tests (≤350 lines).
-10. DataFusion context propagation and filter-boundary tests across scans/subqueries (≤350 lines).
-11. Exact vector visibility/candidate adapter and k-completeness tests, after #768/#769 (≤400 lines).
-12. BM25 snapshot statistics/correction adapter and cache-refusal tests, after #775 (≤400 lines).
-13. Graph visibility, traversal parameters and duplicate-path tests, after #776 (≤400 lines).
-14. Caller-delta vector/text/graph correction coverage and refusal integration tests (≤350 lines).
-15. Three hybrid SQL patterns, brute-force oracle and optimizer-boundary tests (≤400 lines).
-16. Two-collection publication, gc/flush/compaction lifetime tests and public examples (≤400 lines).
+| Step | Change (tests and docs included) | Depends on | Line cap |
+|---|---|---|---|
+| 1 | Layout 3 marker, stable `gc.lock`, strict open/init and read-only tests | ADR-0067 layout 2 | 300 |
+| 2 | Shared snapshot lease, descriptor lifetime, crash and multi-process tests | 1 | 350 |
+| 3 | GC exclusive lease before writer lock, busy errors, commit-concurrency tests | 2 | 350 |
+| 4 | Context types, dependency registration, alias reuse and admission leases | 2–3; #666–#668 | 350 |
+| 5 | Writer adapter and atomic sealed/suffix coverage tests | 4; #905, #910 | 400 |
+| 6 | Logical schema/envelope, nested-cohort refusal and logical-table scope tests | 4; #780, #781 | 350 |
+| 7 | Shared precedence and newest-operation resolver plus replay oracle | 5–6 | 400 |
+| 8 | Base anti-join, projection/limit behavior, overwritten/deleted regression | 7 | 350 |
+| 9 | Key-demand routing, pruning counters, keyed joins/IN tests | 8; #903 | 350 |
+| 10 | Budget/retained-buffer accounting, cap failures and resource docs | 8 | 350 |
+| 11 | Caller-delta admission, private lifetime, commit-equivalence tests | 9–10 | 350 |
+| 12 | DataFusion context propagation and filter-boundary tests | 8, 10 | 350 |
+| 13 | Exact vector adapter and k-completeness tests | 11–12; #768, #769 | 400 |
+| 14 | BM25 statistics/correction adapter and cache-refusal tests | 11–12; #775 | 400 |
+| 15 | Graph visibility, sorted keys, seed exclusion and duplicate-path tests | 11–12; #776 | 400 |
+| 16 | Caller-delta vector/text/graph correction and refusal tests | 13–15 | 350 |
+| 17 | Three hybrid SQL patterns, oracle and optimizer-boundary tests | 13–16 | 400 |
+| 18 | Two-collection publication, gc/flush lifetimes and public examples | 3, 5, 17 | 400 |
+| 19 | “Extended by ADR-0069” pointer in ADR-0062 §§3, 4, 6; layout pointer in ADR-0067 D1 | 18 | 100 |
+
+Step 3 also gates every future #906 repository deletion path: no reclamation may bypass the exclusive lease.
+The layout marker must not ship ahead of GC honoring the lease; steps 1–3 land together as separate commits in
+one PR, with layout 3 enabled only when all three are present. Each step stays within its cap.
 
 This orders #944's integration, not the owner's overall #778/#945 feature priorities. Before a dependent step,
 its primitive must have the required accepted design and implementation. This ADR does not file speculative
