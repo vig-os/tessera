@@ -73,6 +73,15 @@ The normal is perpendicular to the two in-plane columns, preserving a non-degene
 completion, not measured section thickness or a z sample axis. Retain the existing three-spatial-axis convention
 for volumetric arrays; explicit binding must be honoured by readers, validators and exporters before `wsi` ships.
 
+Choose interleaved `[y,x,c]` for the Tessera WSI product because the binding owner chose that image contract and
+RGB tile/ROI consumers read contiguous pixel triples without another interleave. This costs one bounded transpose
+for channel-first sources. NGFF's `[c,y,x]` is a good source layout: its trailing spatial axes avoid that transpose
+and agree with ADR-0030 §4's spatial-sub-axis intent. It would not remove the need for an explicit planar binding,
+however: today's `WorldFrame` consumes three indices and the three-trailing-axis default still includes c for a
+rank-three colour image. An explicit two-axis binding prevents channel-as-distance errors in either layout and
+makes the consumer contract independent of source order. The cost is reader/validator work before shipping; the
+choice does not assert that Tessera's interleaved layout is NGFF's native ordering.
+
 For axis-aligned NGFF scales `s_y,s_x` and translations `t_y,t_x` converted to micrometres, the affine is:
 
 ```text
@@ -93,8 +102,12 @@ transform kinds, non-singleton time/z dimensions and ambiguous axes. Squeeze dec
 explicit sealed transform record; reorder `[c,y,x]` to `[y,x,c]` without changing samples. Already interleaved input
 is accepted only when its declared axis semantics are explicit; it is not assumed to be standard NGFF axis order.
 
-Amend ADR-0030 §3 for **imported** pyramids: each level's own `world_frame` is authoritative and stored on that
-array, once. Derived downsample factors are `d_y(k) = mpp_y(k)/mpp_y(0)` and similarly for x. They need not equal
+Reconcile ADR-0030 §3 with the implementation for **every** pyramid: each level's `ArraySpec` stores its own
+`world_frame` once. Generated levels already do this (`tessera-io/src/array.rs`, `downsample_max_3d`): the writer
+computes them with `WorldFrame::at_level`, then stores them. The amendment concerns the origin of those frames,
+not whether they are stored: generated frames follow the fold's geometry; imported frames come from source
+transforms. Readers use the stored level frames in both cases. Derived downsample factors are
+`d_y(k) = mpp_y(k)/mpp_y(0)` and similarly for x. For imported levels they need not equal
 `2^k`, be integers, or match each other. Require factors >= 1, non-decreasing in both axes, with at least one
 strict increase per successive level; dimensions must not increase. Constant c and the same frame are mandatory.
 Translations remain exactly the source translations; dimensions do not determine scale or a centroid offset.
@@ -115,10 +128,12 @@ checks over the removal cascade, including indexes attached to derived levels; W
 
 ### 3. OME-Zarr v3 ingest and deterministic re-encoding
 
-Use the primitive surface `tessera ingest array <STORE> --from ome-zarr --product wsi`, with explicit image-group
-selection when more than one image exists, a verified source-product reference, and an upstream conversion
-attestation in the ingest spec. No `ingest wsi` or vendor verb. The cookbook assembles these inputs and flags;
-CLI option spelling for source/spec selection must reuse the existing ingest surface when implemented.
+The proposed future surface is `tessera ingest array <STORE> --from ome-zarr --product wsi`; it does not exist today.
+The current `ingest array` accepts only `--from npy|npz` and has no `--product` flag. Extend its parser and dispatch
+explicitly, preserving the primitive verb axis. Add image-group selection when more than one image exists, a
+verified source-product reference, and an upstream conversion attestation in the ingest spec. No `ingest wsi` or
+vendor verb. CLI/spec integration and the cookbook are future implementation work, ordered in the plan below;
+source/spec option spelling must reuse the existing ingest surface where available.
 
 Initial input is a local Zarr v3 directory containing OME-NGFF 0.5 image metadata, as described by the
 [OME-Zarr specification](https://ngff.openmicroscopy.org/0.5/). Read `zarr.json` attributes and declared datasets,
@@ -148,11 +163,21 @@ conversion provenance can consequently change the manifest seal even when encode
 
 ### 4. The sealed conversion recipe is honest about two decoders
 
-Under ADR-0056 §6a and ADR-0058, `generation.config.ingest_decoder` is the mechanically derived triple
-`{name, version, features}` for Tessera's OME-Zarr decode lane: exact pinned reader version and digest of the
-resolved decode-relevant dependency sources/features, including the enabled codec implementations. Extend the
-existing per-lane decode-path classification gate; do not hand-type the triple or let user config override it.
-Feature availability changes supported inputs, never output encoding or the triple of an unrelated lane.
+Under ADR-0056 §6a and ADR-0058, the chosen input reader is an **in-tree** Zarr v3/NGFF parser plus direct codec
+adapters in `tessera-ingest::ome_zarr`, not the array writer's `zarrs` reader. Its recipe value is:
+
+```json
+{"name": "tessera/ome-zarr", "features": "blake3:<mechanically-derived-ome-zarr-lane-digest>"}
+```
+
+This is the existing in-tree `Decoder::NPZ` convention: `version_of = None`, `lane = Some("ome-zarr")`.
+Do not invent a reader-library version or use Tessera's release number as one. The producer already records the
+Tessera build/commit. The lane digest pins the resolved source/version of every decode-relevant dependency,
+including JSON parsing and each codec's transitive closure; the source codec configuration is separately sealed.
+Use `linked` and the existing per-lane decode-path classification gate, not a maintainer-typed digest or a new
+build-script cache. Do not claim that today's lock-derived digest captures all unified Cargo features: the
+feature-matrix proof below enforces that boundary. Reject user overrides. An unrelated lane's decoder value must
+remain unchanged when `ome-zarr` is enabled.
 
 Separately require `generation.config.upstream_conversion`: bioformats2raw and Bio-Formats versions, selected
 series, exact conversion options, libjpeg implementation/version when used, source codec and output Zarr codec
@@ -172,13 +197,53 @@ Recording libjpeg identifies the upstream choice; it cannot make JPEG decoding c
 
 ### 5. Placement and feature topology
 
-Add `tessera-ingest::ome_zarr`, gated by additive `ome-zarr`; the CLI forwards that feature and `full` includes it.
-Place format recognition, NGFF metadata, source codec decode and canonicalization there. Reuse existing spec
-backend dispatch, error taxonomy, provenance and write sessions. Extend core only for schema/binding/validation
-mechanisms; array encoding and seal remain in `tessera-io`. No Arrow dependency for this lane, no format crate,
-and no HDF5 dependency: [#454](https://github.com/vig-os/tessera/issues/454) owns vendor-feature isolation.
-A feature-off request returns an actionable unsupported-format error before output creation. CI checks reduced,
-full and SQL-enabled configurations; no feature may select another pcodec encoder configuration.
+Keep the reader in `tessera-ingest`: it shares canonicalization, spec dispatch, provenance and write sessions
+with the other primitive ingest lanes, without inventing a second format crate or a parallel sealing path.
+**#454 is an ordered prerequisite**, not a completed isolation guarantee. Today `hdf5-metno` and `hdf5-metno-sys`
+are unconditional dependencies of that crate; choosing this module today therefore still pulls HDF5, even with
+`default-features = false`. Until #454 lands, no HDF5-free WSI build or public `ome-zarr` lane is claimed. Require
+its vendor-dependency gating and CLI bench dependency gating before enabling this lane; a reduced CLI/library
+build must prove absence of HDF5 in its resolved dependency graph. Metadata/schema design work can proceed first.
+
+Add the future additive `ome-zarr` feature and its CLI forwarding after that prerequisite. The CLI `full` feature
+also does not exist yet; introducing it under ADR-0057/#454 and including `ome-zarr` in that future capability set
+is implementation work, not today's build surface. Extend core only for schema/binding/validation mechanisms;
+encoding and sealing remain in `tessera-io`. This lane introduces no Arrow dependency.
+
+**Codec implementation choice.** Parse the supported Zarr metadata, chunk grid/keys, bytes/endian and transpose
+stages in-tree, then feed direct decompression adapters. Gzip uses `flate2` with its explicit `miniz_oxide` backend;
+plain zstd uses the already locked `zstd` with no additional features. Blosc uses the decode APIs of the separate
+pure-Rust [`blusc` 0.0.7](https://docs.rs/blusc/0.0.7/blusc/) dependency (exact implementation pin), including its
+shuffle/bitshuffle handling and lz4/zlib/zstd/blosclz decode paths. Its published dependency graph uses `zrip` for
+zstd rather than the writer's `zstd-sys`; it does not enable `zarrs` features. Pin its transitive decode closure in
+the lockfile and recipe. Reject unsupported codec/filter combinations before decoding; never invoke these
+libraries' compression APIs in the writer. Cross-implementation reference fixtures are mandatory before accepting
+the Blosc adapter; choosing a library is not evidence that all requested profiles already pass.
+
+The shared writer `zarrs` stays at its current pin with only `pcodec` and `zstd` explicitly enabled. Do not enable
+its gzip/blosc features, alias the same crate under another dependency name, or assume an alias avoids Cargo
+feature unification. Direct adapters avoid that change while retaining bioformats2raw's lossless input stacks.
+Native Blosc bindings are rejected here to avoid another C codec/linkage surface beside the writer's libzstd.
+
+**Mechanical enforcement before enabling ingest:**
+
+1. Extend Gate B using `scripts/feature-snapshots.sh`: keep its existing full inverse-graph snapshots, and add a
+   normalized package-id/version/source plus effective-feature comparison over the entire encoder dependency
+   closure. Compare identical reduced CLI builds with `ome-zarr` off/on, then SQL and future-full builds, for both
+   supported architectures. The effective encode-path features and versions must be identical within each pair;
+   new inverse edges alone can change the existing snapshot text and must be explained rather than hidden.
+2. Include the codec dependencies and lane roots in the decode-path classification gate. The resolved closure
+   must contain no new edge enabling `zarrs` gzip/blosc or changing `pco`, `zstd`, `zstd-safe`, `zstd-sys` or other
+   encoder features. Add a negative control enabling `zarrs/gzip`: the comparison must fail even if goldens happen
+   to stay equal. Regenerate reviewed inverse snapshots; never refresh away an effective-feature mismatch.
+3. Gate A compares existing array/table corpus payloads and content hashes, including pcodec and zstd writer
+   cases, across off/on, SQL and future-full builds. Also compare new WSI fixtures across enabled configurations.
+   Fixture counts must be nonzero. Any encoder-closure or content change blocks the adapter, not an excuse to
+   regenerate writer goldens. A dependency that fails isolation needs a new design decision before it lands.
+
+These graph checks are future gate extensions, not capabilities the current snapshot script already provides.
+A feature-off request must return an actionable unsupported-format error before output creation. The codec
+adapters, isolation gate and corpus proof land before CLI exposure; the plan splits their work explicitly.
 
 ### 6. Consumer analysis schemas are guidance, not part of this decision
 
@@ -200,6 +265,8 @@ missing values must not become sentinel measurements. Python schema embedding re
 | --- | --- |
 | Only generic `array`, or a consumer-only slide schema | Rejected: owner requires a stable Tessera slide contract |
 | Built-ins for cells, polygons and model outputs | Rejected: analysis evolves independently |
+| Channel-first `[c,y,x]` output | Rejected: RGB consumers need interleave; planar binding is needed either way |
+| Shared `zarrs` with extra decoder features | Rejected: Cargo unification changes the encoder build |
 | Rebuild all levels from level 0 | Rejected: changes pathologist pixels, filters, sample alignment and geometry |
 | Derive imported transforms with `2^k` | Rejected: non-power-of-two scales and source translations are legitimate |
 | Copy source Zarr payloads unchanged | Rejected: bypasses canonical encoding and codec isolation |
@@ -230,24 +297,34 @@ After acceptance, file these under #1054 in this order. Each has a hard ceiling 
 test and documentation lines**; split further before implementation if the ceiling cannot hold. Fixture binaries
 are generated from small checked-in recipes. These are proposed sub-issues, not existing issue numbers.
 
-| Order | Sub-issue (line budget) | Acceptance proof required in that change |
-| --- | --- | --- |
-| 1 | Explicit planar spatial binding (350) | `[y,x,c]` world coordinates independent of c; reject bad bindings/units |
-| 2 | Imported-level geometry resolver (350) | Anisotropic 3×/7× factors and independent translations survive reads |
-| 3 | Built-in `wsi` schema and validation (400) | Blocks, models, channels, tiers, recipe, source checks |
-| 4 | Feature gate and NGFF group/axis parser (350) | v3/0.5, squeeze, axis reorder, feature-off error |
-| 5 | Lossless source codec adapter (400) | Sample bits, fills/edges, bad codec refusal |
-| 6 | Per-lane decoder identity (300) | Derived triple covers codecs; overrides fail; unrelated lane triples stable |
-| 7 | Conversion attestation and store inventory (350) | Missing parent/facts fail; store mutation fails |
-| 8 | Bounded chunk staging into existing encoder (400) | Fixed chunks, exact u8, atomic publication |
-| 9 | Multi-level ingest orchestration (350) | N levels → N arrays; no rebuild/sibling |
-| 10 | CLI/spec integration and WSI cookbook (350) | Verb, inspect mpp/frame, error hints |
-| 11 | Pyramid lifecycle integration (300) | Existing group reads, level-0 cascade and indexed-orphan hints (#956) |
-| 12 | Reproducibility corpus and CI gates (400) | Cross-arch/feature/worker hashes, negative controls |
+| Order | Sub-issue (line budget) | Depends on | Acceptance proof |
+| --- | --- | --- | --- |
+| 0 | #454 vendor-feature isolation (external) | None | Reduced CLI/library graphs omit HDF5 |
+| 1 | Planar spatial binding (350) | None | Channel-independent world coordinates; bad bindings refused |
+| 2 | Stored-level geometry resolver (350) | 1 | Generated/imported frames; anisotropic 3×/7× transforms |
+| 3 | Built-in `wsi` schema (400) | 1, 2 | Blocks, samples, tiers, source and recipe constraints |
+| 4a | Future feature graph/CLI forwarding (250) | 0 | Introduce/extend future `full`; feature-off error |
+| 4b | NGFF group/axis parser (350) | 4a | v3/0.5 selection, singleton squeeze, channel permutation |
+| 5a | Bytes/endian/transpose adapter (350) | 4b | Source bits, bounds, fills and edge chunks |
+| 5b | Direct gzip/zstd adapters (350) | 5a | Reference pixels, corrupt/truncated chunks refused |
+| 5c | Blosc adapter (400) | 5a | Reference profiles, shuffle/bitshuffle, limits and bad headers |
+| 5d | Encoder feature-isolation gate (400) | 5b, 5c | Paired encoder closures equal; gzip negative control fails |
+| 6 | Per-lane decoder identity (300) | 5d | Derived digest covers codecs; unrelated lanes unchanged |
+| 7 | Conversion attestation/inventory (350) | 3, 6 | Missing parent/facts and store mutation fail |
+| 8 | Bounded staging to encoder (400) | 5d | Fixed chunks, exact u8, atomic publication |
+| 9 | Multi-level orchestration (350) | 2, 3, 7, 8 | N levels → N arrays; no rebuild/siblings |
+| 10 | Pyramid lifecycle integration (300) | 2, 9 | Group reads, level-0 cascade and orphan hints (#956) |
+| 11 | Corpus and CI integration (400) | 6, 9, 10 | Cross-arch/feature/worker hashes and negative controls |
+| 12 | Primitive CLI/spec extension (350) | 4a, 9, 11 | Add `--from ome-zarr`, `--product` and source/spec inputs |
+| 13 | Inspect and WSI cookbook (300) | 10, 12 | mpp/frames, future command examples, actionable errors |
 
-Steps 2 and 11 must preserve generated-volume behavior while routing imported WSI through actual level frames;
-no compatibility layer or migration command is part of this work. Steps 8/9 include measured bounded-memory proof
-on ksb before claiming whole-slide scale. No Rust build is required for this Proposed ADR itself.
+Step 0 is the existing external #454 prerequisite, not a new issue or a claim that all of #454 fits 400 lines;
+its implementation must be split into <=400-line changes before it is scheduled. The numbered new sub-issues
+above are each bounded independently, including their tests and docs. Dependencies control execution order:
+step 11 intentionally gates public CLI exposure in 12, so a feature can be tested through the library first.
+Steps 2 and 10 preserve generated-volume behavior while using stored frames for every pyramid. Steps 8/9 include
+measured bounded-memory proof on ksb before claiming whole-slide scale. No compatibility layer, migration command
+or Rust build is part of this Proposed ADR change.
 
 ## Verification contract
 
