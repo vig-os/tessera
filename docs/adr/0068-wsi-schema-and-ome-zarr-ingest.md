@@ -1,6 +1,6 @@
 # ADR-0068 — Whole-slide images: built-in `wsi` schema and OME-Zarr v3 ingest
 
-Status: **Proposed** (2026-11-30). Design only; no implementation claim.
+Status: **Accepted** (2026-12-01; deciders: the owner). Design only; no implementation claim.
 Tracks [#1054](https://github.com/vig-os/tessera/issues/1054).
 Owner decisions (2026-11-30): Tessera owns the built-in `wsi` slide-pyramid schema; consumers own their analysis
 schemas. Alpha correctness takes precedence over compatibility; no migration verbs are introduced.
@@ -227,15 +227,20 @@ exception for JSON.
 For OME-Zarr, declare derivation marker **`v3;`** because the backend tag changes pre-image composition
 (`decode_path.rs::PREIMAGE_VERSION` rule). Its encoding is
 `v3;pins=<existing sorted pin encoding>;backends={"flate2":"zlib-rs"}`, with the backend object in JCS form.
-This is a lane-specific derivation version, not a global replacement of `v2`: existing lanes retain their exact
-`v2;` bytes. Hash the OME-Zarr pre-image and emit the matching `backends` value from its declaration. The lockfile
-does not reveal effective features. The future Gate B backend check validates the tag for the workspace's checked
-configurations only; reject user overrides, and do not extend that guarantee to arbitrary embedder builds.
+Step 6c replaces the single global `PREIMAGE_VERSION` constant, currently hard-coded by `lane_preimage_in`,
+with a per-lane value used by that function. This is a lane-specific derivation version, not a global replacement
+of `v2`: existing lanes retain their exact `v2;` bytes. Hash the OME-Zarr pre-image and emit the matching
+`backends` value from its declaration. The lockfile does not reveal effective features. The future Gate B backend
+check validates the tag for the workspace's checked configurations only; reject user overrides, and do not extend
+that guarantee to arbitrary embedder builds.
 
 Restore an **independent required-decoder assertion** from the codec **adapter registry**, separate from the
 root/classification metadata. Every source-decoder dispatch entry must register a non-empty requirement descriptor
 naming its root packages, executed transitive implementations and justified unused codec candidates; no default
-empty descriptor or unregistered dispatch branch is allowed. The JSON/bytes reader is registered too. The gate
+empty descriptor or unregistered dispatch branch is allowed. Enforce this mechanically: codec dispatch must
+use an exhaustive match over the registry enum, without a wildcard or a separate decoder dispatch path; every enum
+variant supplies its requirement descriptor through the same exhaustive match. Adding a codec then requires its
+registry variant and descriptor before it can be dispatched. The JSON/bytes reader is registered too. The gate
 iterates the registry automatically, resolves these version-free package selectors, and asserts that each required
 executed identity is reachable and included in the lane's digest. Thus omitting a package from both roots and
 `executed` cannot hide it from the adapter's independent requirement. Descriptor contents remain reviewed source
@@ -243,9 +248,10 @@ knowledge; the gate prevents missing registrations and stale test lists, not an 
 code an adapter calls.
 
 Generate version/source-bump controls for every registry-required root and executed transitive package, including
-`serde_json`, `flate2`, `zlib-rs`, `zstd`, `blusc`, `zrip` and the Blosc-specific `lz4_flex` copy. Each must change
-the OME-Zarr digest; only lanes excluding that package must remain unchanged. Shared executed decoder bumps
-correctly affect every lane that uses them. `snap` is an explicit unused candidate while Snappy input
+`serde_json`, `flate2`, `zlib-rs`, `zstd`, `zstd-safe`, `zstd-sys`, `blusc`, `zrip` and the Blosc-specific
+`lz4_flex` copy. Each must change the OME-Zarr digest; only lanes excluding that package must remain unchanged.
+Shared executed decoder bumps correctly affect every lane that uses them. `snap` is an explicit unused candidate while
+Snappy input
 is rejected: assert its lane-local exclusion and unchanged digest when bumped. If Snappy support is added, its
 adapter must declare snap executed and automatically gain the changing-digest control. This respects the owner's
 executed-only rule while testing snap's decision rather than silently forgetting it. Tests are generated from
@@ -427,9 +433,9 @@ Geometry/vector/nullability follow-ups are #580/#768/#950 as above. No issues ar
 
 ## Ordered implementation sub-issues for the architect
 
-After acceptance, file these under #1054 in this order. Each has a hard ceiling of **400 changed source,
+The architect files these under #1054 in this order. Each has a hard ceiling of **400 changed source,
 test and documentation lines**; split further before implementation if the ceiling cannot hold. Fixture binaries
-are generated from small checked-in recipes. These are proposed sub-issues, not existing issue numbers.
+are generated from small checked-in recipes. These are planned sub-issues, not existing issue numbers.
 
 | Order | Sub-issue (line budget) | Depends on | Acceptance proof |
 | --- | --- | --- | --- |
@@ -446,9 +452,9 @@ are generated from small checked-in recipes. These are proposed sub-issues, not 
 | 5b | Direct gzip/zstd adapters (350) | 5a | Reference pixels, corrupt/truncated chunks refused |
 | 5c | Blosc adapter (400) | 5a | Reference profiles, shuffle/bitshuffle, limits and bad headers |
 | 5d | Encoder feature-isolation gate (400) | 5b, 5c | Paired encoder closures equal; gzip negative control fails |
-| 6a | Required-decoder adapter registry (350) | 0c, 5d | Missing/empty descriptors and double omissions fail |
-| 6b | Concrete lane/backend gates (400) | 6a | Registry-wide bump controls and conflicting backend checks |
-| 6c | Per-lane recipe emission (350) | 6b | Real JSON isolation repeated; OME v3, other lanes v2 |
+| 6a | Required-decoder adapter registry (350) | 0c, 5d | Exhaustive enum dispatch; required descriptors |
+| 6b | Concrete lane/backend gates (400) | 6a | Exhaustive dispatch coverage; bump and backend controls |
+| 6c | Per-lane recipe emission (350) | 6b | Per-lane version value; real JSON isolation; v3/v2 |
 | 7 | Conversion attestation/inventory (350) | 3, 6c | Missing parent/facts and store mutation fail |
 | 8 | Bounded staging to encoder (400) | 5d | Fixed chunks, exact u8, atomic publication |
 | 9 | Multi-level orchestration (350) | 2, 3, 7, 8 | N levels → N arrays; no rebuild/siblings |
@@ -464,7 +470,7 @@ feature, parser and codec steps, independently of the external #454 work. Depend
 step 11 intentionally gates public CLI exposure in 12, so a feature can be tested through the library first.
 Steps 2 and 10 preserve generated-volume behavior while using stored frames for every pyramid. Steps 8/9 include
 measured bounded-memory proof on ksb before claiming whole-slide scale. No compatibility layer, migration command
-or Rust build is part of this Proposed ADR change.
+or Rust build is part of this design-only acceptance change.
 
 ## Verification contract
 
