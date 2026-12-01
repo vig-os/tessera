@@ -1,0 +1,22 @@
+Disabled vendor decoders report their Cargo features before reading input.
+
+```console
+$ tessera ingest dicom absent.dcm out.tsra --name off --timestamp 2024-01-01T00:00:00Z
+? 3
+error: backend 'dicom' is not compiled into this build.
+...
+    cargo install tessera-cli --features full
+  Vendor features: dicom (DICOM), hdf5 (HDF5).
+...
+```
+
+```console
+$ tessera ingest dicom-series absent.dcm --out out.tsra --name off --timestamp 2024-01-01T00:00:00Z
+? 3
+error: backend 'dicom-series' is not compiled into this build.
+...
+    cargo install tessera-cli --features full
+  Vendor features: dicom (DICOM), hdf5 (HDF5).
+...
+```
+

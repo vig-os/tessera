@@ -72,20 +72,7 @@ const CHUNK: usize = 64;
 /// 1-D chunk length for the HDF5 table variants (rows per chunk).
 const TABLE_CHUNK_ROWS: usize = 1 << 16;
 
-/// Volume edge — 256³ int16 = 32 MiB raw, matching `bench/ecosystems/common.py` (#143).
-pub const VOL_N: usize = 256;
-/// Table rows — `u8 + 2×f4`, matching `bench/ecosystems/common.py` (#143) scaled for a longer read.
-pub const TABLE_ROWS: usize = 4_000_000;
-
-/// Options for [`run`].
-pub struct CompareOpts {
-    pub dataset: String,
-    pub iters: usize,
-    pub format: String,
-    pub cold: bool,
-    pub vol_n: usize,
-    pub rows: usize,
-}
+use crate::bench_compare_options::CompareOpts;
 
 /// A smooth CT-like int16 volume (gradient in z+y).
 ///

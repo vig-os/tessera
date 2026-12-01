@@ -12,12 +12,34 @@ fn cli_walkthroughs() {
     // The bin is `tessera` but the package is `tessera-cli`, so trycmd's package-name auto-detection
     // doesn't find it — register it explicitly by the `CARGO_BIN_EXE_tessera` path cargo sets for this
     // integration test (no cargo invocation at test time → works in the hermetic flake check).
-    trycmd::TestCases::new()
-        .register_bin(
-            "tessera",
-            std::path::PathBuf::from(env!("CARGO_BIN_EXE_tessera")),
-        )
-        .case("tests/cmd/*.trycmd");
+    let cases = trycmd::TestCases::new();
+    cases.register_bin(
+        "tessera",
+        std::path::PathBuf::from(env!("CARGO_BIN_EXE_tessera")),
+    );
+    for entry in std::fs::read_dir("tests/cmd").unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "trycmd") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name == "bench_compare.trycmd" && !cfg!(feature = "hdf5") {
+            continue;
+        }
+        if name == "info.trycmd" && !cfg!(all(feature = "dicom", feature = "hdf5")) {
+            continue;
+        }
+        cases.case(path);
+    }
+    if !cfg!(feature = "dicom") {
+        cases.case("tests/cmd/feature-off/dicom.trycmd");
+    }
+    if !cfg!(feature = "hdf5") {
+        cases.case("tests/cmd/feature-off/hdf5.trycmd");
+    }
+    if !cfg!(feature = "dicom") && !cfg!(feature = "hdf5") {
+        cases.case("tests/cmd/feature-off/info.trycmd");
+    }
 }
 
 /// The committed input of `logical_tables.trycmd`, a product with a partitioned table (ADR-0064):

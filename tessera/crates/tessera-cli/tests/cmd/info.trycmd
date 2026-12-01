@@ -11,7 +11,7 @@ build:      static-hdf5=[..] · cloud=[..] · sql=[..]
 
 ```
 
-Nothing is disabled in a default build: `arrow`, `parquet` and `csv` are feature-gated (ADR-0057 §5)
+Nothing is disabled in a `full` build: `arrow`, `parquet` and `csv` are feature-gated (ADR-0057 §5)
 but default-ON, because the gates exist for embedders and CI, not for end users — a downloaded
 `tessera` that cannot read Parquet is a bad binary. Build with `--no-default-features` and those three
 names move to the `disabled:` line instead of vanishing, which is what lets an ingest naming one fail

@@ -34,8 +34,10 @@ pub mod csv_table;
 /// measurements behind "derive the candidates, declare the membership".
 pub mod decode_path;
 pub mod decoder;
+#[cfg(feature = "dicom")]
 pub mod dicom;
 pub mod engine;
+#[cfg(feature = "hdf5")]
 pub mod ge_hdf5;
 pub mod identity;
 // The resolution this crate was compiled against: every sealed decoder version and pin (#979).

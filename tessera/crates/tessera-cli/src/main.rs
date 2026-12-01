@@ -5,7 +5,9 @@
 //! block's stored bytes against its recorded digest.
 
 mod bench;
+#[cfg(feature = "hdf5")]
 mod bench_compare;
+mod bench_compare_options;
 mod collection;
 mod exit;
 mod info;
@@ -1058,10 +1060,10 @@ enum BenchAction {
         #[arg(long)]
         cold: bool,
         /// Volume edge (N^3 int16). Default 256 = 32 MiB raw, matching the #143 harness.
-        #[arg(long, default_value_t = bench_compare::VOL_N)]
+        #[arg(long, default_value_t = bench_compare_options::VOL_N)]
         vol_n: usize,
         /// Table row count (`u8 + 2xf4`) for each synthetic fixture.
-        #[arg(long, default_value_t = bench_compare::TABLE_ROWS)]
+        #[arg(long, default_value_t = bench_compare_options::TABLE_ROWS)]
         rows: usize,
     },
 }
@@ -2276,6 +2278,11 @@ fn run_with_target(cmd: Cmd, target: &mut Option<exit::Target>) -> tessera_core:
                 dataset,
                 seed,
             }),
+            #[cfg(not(feature = "hdf5"))]
+            BenchAction::Compare { .. } => {
+                Err(tessera_core::Error::BackendNotCompiled("hdf-compound"))
+            }
+            #[cfg(feature = "hdf5")]
             BenchAction::Compare {
                 dataset,
                 iters,
@@ -2283,7 +2290,7 @@ fn run_with_target(cmd: Cmd, target: &mut Option<exit::Target>) -> tessera_core:
                 cold,
                 vol_n,
                 rows,
-            } => bench_compare::run(bench_compare::CompareOpts {
+            } => bench_compare::run(bench_compare_options::CompareOpts {
                 dataset,
                 iters,
                 format,
@@ -2618,9 +2625,9 @@ fn ingest_src_to_spec(
                         recipients: recipient,
                         // Validated to one of these two by clap's `value_parser`.
                         rescale_mode: if rescale_mode == "global-int16" {
-                            tessera_ingest::dicom::RescaleMode::GlobalInt16
+                            tessera_ingest::spec::RescaleMode::GlobalInt16
                         } else {
-                            tessera_ingest::dicom::RescaleMode::BitExact
+                            tessera_ingest::spec::RescaleMode::BitExact
                         },
                     },
                 }],
@@ -3641,6 +3648,7 @@ mod tests {
     // Mirrors the GE 3-photon compound record (HDF5 maps by member name on read).
     #[repr(C)]
     #[derive(hdf5_metno::H5Type, Clone, Copy)]
+    #[cfg(feature = "hdf5")]
     struct Rec3p {
         ms: u32,
         id: [u16; 3],
@@ -3650,6 +3658,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn ingest_ge_hdf5_then_verify_and_schema() {
         let dir = tempfile::tempdir().unwrap();
         let h5 = dir.path().join("LIST.h5");
@@ -3719,6 +3728,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn ingest_spec_seals_a_collection_and_each_member_verifies() {
         // End-to-end of `tessera ingest --spec FILE`: write a 2-product TOML over two synthetic
         // .h5 fixtures with a derived_from edge; run the CLI; assert the collection.json + both
@@ -3884,6 +3894,7 @@ streaming = "batch"
     }
 
     #[test]
+    #[cfg(feature = "dicom")]
     fn ingest_dicom_series_with_deidentify_reaches_the_de_id_read_path() {
         // The CLI `dicom-series --deidentify` variant must reach the engine's de-id path (no longer
         // a hard reject). We give it bogus input paths so the call fails INSIDE the de-id read path
@@ -3928,6 +3939,7 @@ streaming = "batch"
     /// Proves both load-bearing changes — wired de-id AND `--source-label` — work together on the
     /// production path.
     #[test]
+    #[cfg(feature = "dicom")]
     fn ingest_dicom_series_deidentify_with_source_label_seals_product() {
         use dicom::core::{DataElement, PrimitiveValue, Tag, VR};
         use dicom::object::meta::FileMetaTableBuilder;
@@ -4031,6 +4043,7 @@ streaming = "batch"
     /// Write one minimal PHI-bearing CT `.dcm` at `path` (shared by the crypto-shred tests). The
     /// patient name / id are the sentinels the tests assert never leak into the sealed product.
     #[cfg(test)]
+    #[cfg(feature = "dicom")]
     fn write_phi_dcm(path: &std::path::Path, patient: &str, pid: &str) {
         use dicom::core::{DataElement, PrimitiveValue, Tag, VR};
         use dicom::object::meta::FileMetaTableBuilder;
@@ -4074,6 +4087,7 @@ streaming = "batch"
     /// `ingest dicom` over a slice whose curated KVP or RescaleSlope is `1E16` (beyond what a sealed
     /// JSON number holds) fails naming the tag and its text, and leaves no output file (#886 review).
     #[test]
+    #[cfg(feature = "dicom")]
     fn ingest_dicom_refuses_a_curated_number_a_seal_cannot_hold_and_writes_nothing() {
         use dicom::core::{DataElement, PrimitiveValue, Tag, VR};
         let dir = tempfile::tempdir().unwrap();
@@ -4125,6 +4139,7 @@ streaming = "batch"
     /// schema declares (#895): a curated KVP of 5000 kV is refused naming the tag and its text, a
     /// `--meta kvp=5000` naming the flag, both before any output exists; an in-range `--meta` seals.
     #[test]
+    #[cfg(feature = "dicom")]
     fn ingest_dicom_refuses_a_value_outside_its_schema_range_naming_its_source() {
         use dicom::core::{DataElement, PrimitiveValue, Tag, VR};
         let dir = tempfile::tempdir().unwrap();
@@ -4191,11 +4206,13 @@ streaming = "batch"
     }
 
     /// Naive substring search over bytes (test-only; the `twoway` crate isn't a dep).
+    #[cfg(feature = "dicom")]
     fn twoway_contains(haystack: &[u8], needle: &[u8]) -> bool {
         haystack.windows(needle.len()).any(|w| w == needle)
     }
 
     /// `path` with an added extension component (`recipient.key` → `recipient.key.pub`).
+    #[cfg(feature = "dicom")]
     fn with_ext(path: &std::path::Path, ext: &str) -> std::path::PathBuf {
         let mut s = path.as_os_str().to_os_string();
         s.push(".");
@@ -4206,6 +4223,7 @@ streaming = "batch"
     /// ADR-0047 crypto-shred de-identification, end to end: the sealed product is PHI-free, yet a
     /// recipient private key recovers the full identity — and a wrong key, or a `shred`, cannot.
     #[test]
+    #[cfg(feature = "dicom")]
     fn crypto_shred_deidentifies_yet_a_key_holder_can_reidentify() {
         const PHI_NAME: &str = "SHREDTEST^PATIENT";
         const PHI_ID: &str = "MRN-SHRED-42";
@@ -4334,6 +4352,7 @@ streaming = "batch"
     /// `ingested_via_spec` provenance edge alone: the recipient directive is recorded (auditable) in
     /// provenance, which is correct — the *data* is identical, the *provenance* honestly is not.
     #[test]
+    #[cfg(feature = "dicom")]
     fn crypto_shred_seal_equals_plain_deidentify() {
         let dir = tempfile::tempdir().unwrap();
         let dcm = dir.path().join("phi.dcm");
