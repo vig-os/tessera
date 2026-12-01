@@ -4,17 +4,21 @@ Status: **Proposed** (2026-11-30). Design only for [#944](https://github.com/vig
 including its caller-delta comment; [#945](https://github.com/vig-os/tessera/issues/945) indexes the kit's requests.
 Extends [ADR-0062](0062-streaming-table-provider.md) §§3, 4 and 6. Uses
 [ADR-0067](0067-collection-refs-version-edge-and-gc-through-members.md) for typed refs, collection versions,
-member closure, pins and history. Does not accept either kit's proposed acquisition ADRs or this ADR by implication.
+member closure, pins and history. Owner decisions of 2026-12-01 require Tessera-owned committed memory,
+a global atomic cut and defaults plus spill; companion [ADR-0070](0070-global-atomic-query-cuts.md) and
+[ADR-0071](0071-query-memory-and-verified-spill.md) define their protocols. The ADRs remain Proposed; the owner's
+requirements do not accept every proposed mechanism or kit's acquisition ADRs by implication.
 
 ## Context and scope
 
 A keyed collection must expose one logical table across sealed base and deltas (#781), committed unsealed
-fragments (#910), and a declared source of unflushed commits (#905). Reading each independently permits mixed
+fragments (#910), and Tessera-owned unflushed committed rows (#905). Reading each independently permits mixed
 versions, resurrected rows and incorrect top-k results. A caller also needs to query a version plus a private
 extra delta before committing a merge. One statement may combine relational constraints, graph traversal and
 ranking; their order changes the answer.
 
-This ADR decides read composition, not a new storage format, writer protocol, branch mechanism or content merge.
+This ADR decides read composition; ADR-0070 supplies the commit/admission protocol and ADR-0071 supplies spill.
+It does not invent a branch mechanism, content merge or replacement for the sealed data formats.
 The #781 design owns operation encoding, redirects, within-delta conflicts, base compatibility and compaction.
 The provider consumes that validated contract; it must refuse an ambiguous order or unsupported operation.
 Implementation waits for #666–#668, #780 and #781 as #944 requests. Green-field alpha correctness takes precedence
@@ -23,15 +27,17 @@ throughout: no compatibility adapters or migration verbs.
 ## D1 — A statement owns an immutable snapshot
 
 Before physical planning or any data read, admission enumerates every tessera collection dependency, including
-those inside joins, subqueries and table functions. It resolves each named `current` once, checks the typed
-collection target and sealed member hashes, and creates an immutable statement context. Repeated references and
-aliases reuse the same entry. Explicit version addresses stay explicit; two intentionally different versions of
+those inside joins, subqueries and table functions. It requests **one global cut token** from ADR-0070 for the
+whole read set, checks its typed collection targets and sealed member hashes, and creates an immutable context.
+Repeated references and aliases reuse the same entry. Explicit version addresses stay explicit; two intentionally
+different versions of
 one lineage are different entries. A function must declare dependencies at admission; a dynamically discovered
 collection absent from the context is an error, never a late read of `current`.
 
 Each entry records the collection `manifest_hash`, ordered base/delta member pins, logical schema and declared
-key, writer/session identity if present, durable watermark W, the sealed coverage boundary, fragment handles,
-and any admitted memory source. All scans, `get_many`, key joins, key `IN` lookups, `bm25`, `vec_topk` and
+key, the global cut token and logical revision, writer/source identities, cut-certified committed coverage W,
+the sealed coverage boundary, fragment handles and any admitted memory source. All scans, `get_many`, key joins,
+key `IN` lookups, `bm25`, `vec_topk` and
 `neighbours` receive this context. None resolves a mutable ref during execution. Prepared statements acquire a
 fresh context on each execution, never at preparation. An explicit version without a writer source reads sealed
 members only; attaching a source requires its declared parent version to match that entry.
@@ -39,19 +45,21 @@ members only; attaching a source requires its declared parent version to match t
 **Proposed repository primitive: a shared GC lease, not a durable statement pin.** Today's repository readers
 take no lock (`tessera-io/src/repo.rs:36`); `set_pin`/`remove_pin` take the exclusive writer lock
 (`tessera-io/src/repo/pins.rs:49`, `:86`) and write durably. Source citations checked against `origin/dev`
-`2b20d658` (2026-12-01).
+`af9b5c68` (2026-12-01).
 Neither supplies the read protection needed here. Add a separate, stable `gc.lock` file, created durably at
 repository initialization. Admission opens it **read-only** and acquires an OS shared `flock` before resolving
 any ref or address. The statement retains that open-file lease until all scans, functions and asynchronous
 read tasks have stopped, including cancellation and errors. No ref is written, no fsync is performed, and no
 writer lock is acquired by statement admission. Multiple readers, including separate processes, share the lease.
+ADR-0070 separately requires a coordinator-certified committed cut; the lease itself is not a commit barrier.
 
 Every repository reclamation path, including gc and future #906 retention deletion, takes the **writer lock
 first**, then attempts a **nonblocking** exclusive `gc.lock`. If a reader holds a shared lease, gc releases the
 writer lock immediately and returns `GcBusy` before marking or sweeping. On success it holds both locks through
 marking and sweeping. No path may wait for `gc.lock` while holding the writer lock, upgrade a shared lease, or
 retry automatically. Readers take only a shared lease, so there is no wait cycle. Ordinary commits, ref advances
-and pin operations keep only the writer lock and can proceed while statements hold leases. A reader's lease
+and pins do not take the GC lease; ADR-0070 adds their outer coordinator fence. They proceed while readers hold
+shared leases. A reader's lease
 therefore preserves every object it resolves even if its lineage is forgotten or compacted.
 The lease protects the whole repository's objects, not only the selected roots; member closure remains checked.
 Fragment and memory handles separately retain bytes outside the repository through flush/seal (#910).
@@ -68,9 +76,11 @@ Independent statements use independent open-file descriptions, so dropping one c
 
 This is a **repository layout 3 proposal**, extending ADR-0067 D1 with the required `gc.lock` file and marker
 `tessera-repository 3`. `open` refuses a missing/nonregular lock file or any other layout; it never creates or
-repairs one on a read. The file is never replaced or unlinked during repository use. Layout-2 tools cannot
-participate safely and must refuse layout 3; no compatibility path or migration verb is introduced. This adds
-no ref namespace, reserved name or prefix: ADR-0067's user pins remain solely durable user-selected gc roots.
+repairs one on a read. The file is never replaced or unlinked during repository use. ADR-0070 requires layout 4 for
+the global-cut provider; a combined implementation can ship that layout directly.
+The lease alone at layout 3 cannot enable the provider. Earlier tools cannot participate and must refuse it; no
+compatibility path or migration verb is introduced. The GC lease adds no ref namespace, reserved name or prefix:
+ADR-0067's user pins remain solely durable user-selected gc roots.
 A read-only repository mount works when its local filesystem supports shared `flock` on a read-only descriptor;
 no writable registration directory is required. As with the writer lock, the contract excludes NFS and other
 filesystems without coherent local advisory locking. Unsupported locking refuses snapshot admission, never
@@ -86,12 +96,17 @@ delta are excluded from the suffix by their writer commit positions. The handle 
 lifetime; a later flush can publish another `current` without changing it. This is a #905/#910 integration
 requirement, not permission to infer order from timestamps or read a mutable stage directory.
 
-A two-collection statement always has one fixed entry per collection. Across writers the context records a
-**vector of watermarks**, not a claimed global transaction. Even within one repository, refs are resolved
-once each and may straddle a concurrent publication: the GC lease prevents deletion, not ref advancement.
-It does not synchronize independent writers' memory. Cross-writer atomic admission remains an owner question below.
-Without an explicit coordinator token, requesting a globally atomic
-cut is refused; ordinary per-collection consistency is named in the query contract.
+**Global atomic cut (owner decision, 2026-12-01).** Every collection, independent writer, relational scan,
+lookup and text/vector/graph function in a current-state statement uses ADR-0070's one token. A committed
+multi-collection transaction is visible everywhere or nowhere at that token. The provider asks for the token,
+per-collection sealed/suffix coverage and retained source handles from one immutable published catalog; it does
+not compose writer watermarks itself. A cut covers a serial prefix of whole durable transactions, including
+all writes acknowledged before admission. No unsynced, prepared or later operation is visible.
+
+If the protocol is unavailable, recovering, spans incompatible domains, or cannot supply a complete cut, refuse
+before execution with its typed cut error. Per-collection consistency is not an allowed degraded mode. Coverage
+watermarks inside the token remain physical source boundaries, not independent choices of query version.
+The shared GC lease preserves lifetime; ADR-0070 supplies visibility, publication and read-only admission.
 
 ## D2 — One logical schema and one visibility resolver
 
@@ -122,10 +137,11 @@ All paths use the same resolver, including scans and #903 key reads. #780 suppli
 or key `IN` list uses #903's encoded lookup rather than a filtered full scan when that path is available.
 
 Precedence is: base, sealed deltas in the validated collection member order, committed suffix in writer commit
-order through W, the explicitly admitted unflushed source, then the caller's statement-only extra delta.
+order through cut-certified W, Tessera's admitted unflushed committed view, then the caller's private extra delta.
 Collection order, not a writer-local `seq` or wall clock, orders reusable sealed deltas across lineages (#781's
 fork comment). Within each source use #781's declared conflict order; refuse unresolved duplicate operations.
 Unflushed coverage must identify which commits are already represented below it, preventing double application.
+Every committed source is restricted to the same global cut; caller-supplied views require its commit identities.
 Do not include arbitrary ingress or partially acknowledged batches as committed rows.
 
 Resolve the newest operation per key across all admitted sources. Keep every winning delete/redirect in the
@@ -206,27 +222,36 @@ appear together: nesting and candidate relations specify the cuts; there is no i
 
 ## D5 — A private extra delta uses the same source interface
 
-Admission can attach **one** caller delta per collection entry, bound to the selected version and admitted writer
-watermark if any. It is Arrow batches in S with the #781 operation envelope, including deletes and redirects,
-validated exactly like committed operations. The handle owns or retains immutable buffers until completion.
-It is the newest source, writes nothing, advances no ref, and is invisible to every other statement. Reusing
+Admission can attach **one** caller delta per collection entry, bound to the selected version, global cut token
+and certified source coverage. It is Arrow batches in S with the #781 operation envelope, including deletes and
+redirects, validated exactly like committed operations. The handle owns or retains immutable buffers until completion.
+It is the newest source, publishes no state, advances no ref, and is invisible to every other statement.
+Temporary writes for its private snapshot follow ADR-0071; they never become repository commits. Reusing
 an entry in aliases shares this overlay; different overlays require explicitly different entries.
 
 The result must equal committing those operations on top of the same admitted state and querying that state
 with the same function configuration. This includes text statistics, embeddings and graph adjacency, not only
 relational scans. Cache correction or explicit refusal follows D3. Sealed-member key pruning still applies;
-adding an overlay is not permission to scan every sealed payload. Caller deltas carry a required explicit byte
-and row cap, checked before execution, including retained Arrow backing allocations rather than just slices.
-Exceeding a cap is an actionable resource error, never truncation. Numeric default caps remain an owner question.
+adding an overlay is not permission to scan every sealed payload. Caller deltas use ADR-0071's built-in memory,
+spill-byte and file quotas; a caller need not provide caps. Their immutable batches may be streamed into verified
+private runs before execution to release retained memory. Account whole backing allocations, not just Arrow
+slices. Memory pressure triggers spill; disk/quota/I/O or an indivisible unspillable value gives an explicit error,
+never truncation. Caller deltas are labelled hypothetical changes on top of the one committed cut.
 
 ## Memory, integrity and failure costs
 
-ADR-0062 §3 still bounds the physical scan's rows in flight. It does not bound the newest-per-key map, graph
-visited set, exact ranking candidates or cache correction. Charge those allocations and retained sources to a
-statement budget with a declared byte cap; shared buffers are accounted once. Until spill is explicitly
-implemented and verified, exceeding the budget returns a resource error and releases leases/handles. Do not claim
-constant RSS because deltas are usually small. #904's chain limit bounds chain length, not key width or bytes.
-DataFusion's memory pool must include the adapter's allocations rather than hide an untracked hash map.
+**Defaults plus spill (owner decision, 2026-12-01).** ADR-0071 defines the provider's managed workspace,
+operator algorithms, default grants/quotas, BLAKE3 verification and crash cleanup. Every new resolver, graph,
+rank, corpus-statistics and supported DataFusion spill consumer must use that shared workspace and store.
+The seam takes an opaque cut/configuration digest and returns verified immutable runs; operators cannot use
+an untracked map or DataFusion's unchecked scratch path. Crossing the memory trigger spills and continues,
+rather than applying the rejected caps-and-fail policy to otherwise spillable state.
+
+ADR-0062 §3 still bounds scan rows in flight, not variable-width decoded bytes or arbitrary DataFusion RSS.
+ADR-0071 distinguishes managed reservations, source-cache retention, third-party allocations and disk peak.
+Its proposed initial numbers are unmeasured defaults, with a required reference-corpus validation step.
+A missing writable spill root, corrupt run, full disk or unsupported non-spillable allocation fails explicitly;
+no answer may change with grant size, run boundaries or memory pressure.
 
 Sealed reads retain ADR-0062 §7's integrity modes and limits; fragment reads check born digests under #910.
 Caller buffers are schema-validated, not represented as sealed or signed data. Cancellation and source errors
@@ -245,7 +270,8 @@ These are requirements with tracked owners, not claims that the proposed integra
 | Base/deltas, operation semantics and compaction | #781 | Consume its validated format |
 | Small-row layout, chain limits and retention | #904, #906 | No adaptive layout; pins outrank retention |
 | Collection refs, closure, history, user pins | #947, ADR-0067; #946 | One versioning story |
-| Snapshot GC lease and layout 3 | #944, this D1 | New mechanism; not implemented by #947 |
+| Snapshot GC lease / global cut | #944; this D1, ADR-0070 | Lease and commit barrier are distinct |
+| Default budgets and verified spill | #944; ADR-0071 | Accounted exact external operators |
 | Durable small commits and cost proof | #905, #911; #798, #907 | No second commit point designed here |
 | Committed unsealed snapshot and taps | #910, #794, #908 | Taps alone are not snapshot protection |
 | Wide row-aligned vector columns | #768 | Shared by kit embeddings and dogplet-histo embeddings |
@@ -273,6 +299,8 @@ remain kit's responsibility (ADR-0067 D9); this provider only evaluates the supp
 | One implicit hybrid query shape | Rejected: moving rank/filter/traversal changes the result |
 | Separate query engine or application-owned logical merge | Rejected: duplicates visibility across readers |
 | Unbounded delta hash map or assumed-small overlays | Rejected: no honest memory contract |
+| Per-collection watermark vector | Rejected by owner, 2026-12-01: requires a global atomic cut |
+| Caller caps with fail-on-full state | Rejected by owner, 2026-12-01: requires defaults plus spill |
 | Transparent compatibility layer for earlier layouts | Rejected: alpha requires a correct declared model |
 
 ### Snapshot protection alternatives and costs
@@ -313,11 +341,12 @@ codes. Compare with a simple independent full replay and exhaustive scoring orac
 | Complete ranking | Old hits overwritten/deleted; k eligible winners remain; return k | D4 / #944 |
 | Ties and paths | Ties, multiple paths, cycle, deleted edges; stable distinct keys | D4 / #776 |
 | Three hybrid shapes | Each D4 pattern includes relational, traversal and vector steps | D4 / #944 |
-| Live writer | All three row sources overwrite each other at fixed W | D1–D2 / #944 |
-| Two collections | Join while flush and compaction publish; one captured version/watermark per side | D1 / #944 join |
-| Private delta | Overlay equals committed oracle; other statement unaffected; no writes | D5 / #944 |
+| Live writer | All sources resolve at one global C and certified coverage | D1–D2 / #944 |
+| Two collections | Independent writers and flush/compaction never produce a mixed cut | D1 / ADR-0070 |
+| Private delta | Overlay equals committed oracle; private, no repository writes | D5 / #944 |
 | Overlay caches | Correct changed keys or refuse; count sealed key pruning | D3–D5 / #944 |
-| Lifetime/budgets | gc, flush, cancellation, cap rejection; retained bytes live | D1 / #910 |
+| Lifetime/budgets | gc, flush, cancellation, spill; retained bytes live | D1 / #910 |
+| Spill equivalence | Force many runs/merges; exact same winners, graph and ranking | ADR-0071 |
 | GC lease | Read-only and cross-process leases block gc, not commits; crash releases | D1 / #944 |
 
 The GC fixture uses deterministic gates in separate processes: admit a read-only snapshot, use a writable
@@ -355,50 +384,54 @@ No step bypasses prerequisite #666–#668, #780, #781, or ADR-0067's required re
 
 | Step | Change (tests and docs included) | Depends on | Line cap |
 |---|---|---|---|
-| 1 | Layout 3 marker, stable `gc.lock`, strict open/init and read-only tests | ADR-0067 layout 2 | 300 |
+| 1 | GC lease layout scaffolding; global provider ultimately requires layout 4 | ADR-0067 layout 2 | 300 |
 | 2 | Shared snapshot lease, descriptor lifetime, crash and multi-process tests | 1 | 350 |
 | 3 | Writer lock first, nonblocking GC lease, busy errors and concurrency tests | 2 | 350 |
-| 4 | Context types, dependency registration, alias reuse and admission leases | 2–3; #666–#668 | 350 |
-| 5 | Writer adapter and atomic sealed/suffix coverage tests | 4; #905, #910 | 400 |
-| 6 | Logical schema/envelope, nested-cohort refusal and logical-table scope tests | 4; #780, #781 | 350 |
+| 4 | Statement context, complete read set and global token admission | 2–3; ADR-0070 P8 | 350 |
+| 5 | Tessera-owned writer-memory and fragment adapters with certified coverage | 4; ADR-0070 P9; #910 | 400 |
+| 6 | Schema/envelope, nested-cohort refusal and logical-table scope tests | 4; #780, #781 | 350 |
 | 7 | Shared precedence and newest-operation resolver plus replay oracle | 5–6 | 400 |
 | 8 | Base anti-join, projection/limit behavior, overwritten/deleted regression | 7 | 350 |
 | 9 | Key-demand routing, pruning counters, keyed joins/IN tests | 8; #903 | 350 |
-| 10 | Budget/retained-buffer accounting, cap failures and resource docs | 8 | 350 |
-| 11 | Caller-delta admission, private lifetime, commit-equivalence tests | 9–10 | 350 |
-| 12 | DataFusion context propagation and filter-boundary tests | 8, 10 | 350 |
-| 13 | Exact vector adapter and k-completeness tests | 11–12; #768, #769 | 400 |
-| 14 | BM25 statistics/correction adapter and cache-refusal tests | 11–12; #775 | 400 |
-| 15 | Graph visibility, sorted keys, seed exclusion and duplicate-path tests | 11–12; #776 | 400 |
+| 10 | DataFusion context and filter boundaries; tracked workspace interfaces | 8; ADR-0071 S1–S4 | 350 |
+| 11 | Default-budget/spill integration for resolver, retained buffers and joins | 10; ADR-0071 S8, S13 | 400 |
+| 12 | Caller-delta admission, spillable private lifetime, commit-equivalence | 9, 11 | 350 |
+| 13 | Exact vector adapter and k-completeness tests | 12; ADR-0071 S10; #768, #769 | 400 |
+| 14 | BM25 corpus/correction adapter and cache-refusal tests | 12; ADR-0071 S11; #775 | 400 |
+| 15 | Graph visibility, ordered keys, seeds and duplicate-path tests | 12; ADR-0071 S9; #776 | 400 |
 | 16 | Caller-delta vector/text/graph correction and refusal tests | 13–15 | 350 |
-| 17 | Three hybrid SQL patterns, oracle and optimizer-boundary tests | 13–16 | 400 |
-| 18 | Two-collection publication, gc/flush lifetimes and public examples | 3, 5, 17 | 400 |
-| 19 | “Extended by ADR-0069” pointer in ADR-0062 §§3, 4, 6; layout pointer in ADR-0067 D1 | 18 | 100 |
+| 17 | Three hybrid SQL patterns, spill oracle and optimizer boundaries | 13–16; ADR-0071 S14 | 400 |
+| 18 | Global join/publication/gc/flush conformance, defaults and public examples | 17; P14–P15; S15–S16 | 400 |
+| 19 | ADR-0062 extension and ADR-0067 layout/authority pointers | 18; P16; S17 | 150 |
+
+P and S references in this table mean ADR-0070 and ADR-0071 steps respectively. Steps 6–10 supply the basic
+interfaces/operators used by S8/S13; they do not release a caps-and-fail provider before step 11 integrates spill.
+The dependency graph is acyclic: P1–P8 need only lease steps 1–3 and resource primitives S1–S7; S8 needs steps 6–8;
+S13 needs step 10; step 11 then integrates both. End-to-end publication waits for both companions' release gates.
 
 Step 3 also gates every future #906 repository deletion path: no reclamation may bypass the exclusive lease.
 The layout marker must not ship ahead of GC honoring the lease; steps 1–3 land together as separate commits in
-one PR, with layout 3 enabled only when all three are present. Each step stays within its cap.
+one PR reviewed per commit. A standalone lease requires all three; the global provider ships only with
+ADR-0070's layout 4 and complete cut protocol. Each step stays within its cap.
 
 This orders #944's integration, not the owner's overall #778/#945 feature priorities. Before a dependent step,
 its primitive must have the required accepted design and implementation. This ADR does not file speculative
 sub-issues or turn design acceptance into completed feature acceptance.
 
-## Open questions for the owner
+## Owner decisions (2026-12-01)
 
-- **Who owns unflushed committed rows (#905)?** Recommend tessera owns the durable reader's memory snapshot;
-  allow the same immutable source interface for an embedder-owned view and for #910 fragments. Cost: tessera must
-  retain/account buffers and coordinate flush lifetimes. Embedder ownership instead requires kit to prove coverage
-  and commit identity; neither an ingress tap nor arbitrary Arrow batches establish durability. The provider
-  interface is decided here; assigning ownership is not.
-- **Must independent writers expose a globally atomic cross-collection cut?** Recommend per-collection snapshots
-  with a disclosed vector of watermarks initially, refusing requests for a stronger guarantee without a supplied
-  coordinator. Cost: joins may observe causally inconsistent application states; kit must coordinate writes or
-  supply an admission token for cross-collection invariants. A global guarantee needs a commit/admission protocol
-  beyond this ADR, tracked as #944's existing cross-writer open question.
-- **What default memory and caller-delta limits fit kit?** Recommend mandatory explicit byte/row caps initially,
-  with fail-on-exhaustion and no spill promise. Cost: callers configure limits and large queries can fail; automatic
-  spill would require a separately designed, tested resource and integrity contract. Numeric defaults and whether
-  newest-per-key spill is required remain #944's memory/extra-delta questions, not invented performance claims.
+- **Tessera owns unflushed committed rows (#905).** Its durable reader owns the immutable in-memory snapshot;
+  embedder-owned views and #910 fragments plug into the same source interface with certified committed coverage.
+  Freeze/copy writer buffers before admission, account retained backing allocations once in the owning pool,
+  and preserve each handle's bytes/mapping through flush. Cache eviction can use only the same cut's durable
+  representation; physical bytes remain charged until the last reader/task releases them. ADR-0070 D5 and
+  ADR-0071 D1 specify the ownership, retention and accounting obligations.
+- **One global atomic cut across independent writers.** The per-collection recommendation is rejected. The
+  provider must obtain ADR-0070's token and refuse if the complete cut is unavailable; it cannot independently
+  sample watermarks. The companion's commit, CAS, recovery, multi-process and read-only protocol owns this seam.
+- **Built-in defaults plus spill.** Explicit caller caps and fail-on-full are rejected as the normal behavior.
+  ADR-0071 supplies default grants/quotas, exact external algorithms, an explicit private spill root, BLAKE3
+  verification and crash cleanup. Its numerical defaults are proposed and unmeasured, with a measurement step.
 
-The query-shape API choice is resolved by D4's explicit SQL patterns. These three owner choices remain visible
-under #944/#905; this Proposed ADR does not silently settle them or block recording the rest of the design.
+The three former owner questions are decided above. The query-shape API remains D4's explicit SQL patterns.
+Any further scope question discovered by a companion is listed in that companion, with recommendation and cost.
