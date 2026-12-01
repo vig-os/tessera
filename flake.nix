@@ -422,6 +422,20 @@
             '';
           }));
 
+        # macOS has no pkg-config probe in hdf5-metno-sys 0.12.2 (build.rs:317,599).
+        # Its HDF5_DIR locator (build.rs:561-570) needs headers and dylibs under one root.
+        darwinHdf5 = pkgs.symlinkJoin {
+          name = "hdf5-darwin-root";
+          paths = [ pkgs.hdf5 pkgs.hdf5.dev ];
+          postBuild = ''
+            test -f "$out/include/H5pubconf.h"
+            test -f "$out/lib/libhdf5.dylib"
+          '';
+        };
+        hdf5Env = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          HDF5_DIR = darwinHdf5;
+        };
+
         commonArgs = {
           inherit src;
           strictDeps = true;
@@ -429,8 +443,8 @@
           version = "0.0.0";
           # The Vortex table backend pulls a transitive dep (`custom-labels`) whose build script
           # runs bindgen (needs libclang) and links libstdc++. The tessera-ingest GE-HDF5 reader
-          # links libhdf5 (found via pkg-config — `hdf5-metno-sys` reads PKG_CONFIG_PATH when
-          # HDF5_DIR is unset). Provide all to every crane derivation (deps/clippy/test).
+          # links libhdf5 (pkg-config on Linux; the joined HDF5_DIR on Darwin).
+          # Provide all to every crane derivation (deps/clippy/test).
           # `cmake` is kept for the `static-hdf5` feature (hdf5-metno-src builds libhdf5 from source via
           # CMake). No *PR* check enables it any more (ADR-0057 §4 — see `workspace-clippy` below); it is
           # exercised release-only, by the cargo-dist channel (`dist-workspace.toml`). The default
@@ -438,7 +452,7 @@
           nativeBuildInputs = with pkgs; [ clang pkg-config cmake ];
           buildInputs = with pkgs; [ stdenv.cc.cc.lib hdf5 ];
           LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-        };
+        } // hdf5Env;
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
         # The test runners' thread budget, as shell: nextest's test processes, libtest's threads and rayon's pool.
@@ -801,13 +815,14 @@
           env = {
             # bindgen (dicom-rs) needs libclang.
             LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-            # NOTE: do NOT set HDF5_DIR — nix splits hdf5 headers into a separate `dev` output, so a
-            # single root lacks include/; `hdf5-metno-sys` finds hdf5 via pkg-config instead (the
-            # hdf5 dev pkgconfig is on PKG_CONFIG_PATH from buildInputs).
+            # Linux leaves HDF5_DIR unset: pkg-config finds the split hdf5.dev headers.
+            # Darwin uses hdf5Env's joined include/ + lib/ root: hdf5-metno-sys 0.12.2
+            # excludes macOS from pkg-config (build.rs:317,599), reads HDF5_DIR at :561,
+            # and otherwise tries Homebrew (:604-606), which is absent in the Nix sandbox.
             # uv uses the Nix python and never downloads its own → reproducible
             UV_PYTHON = "${pkgs.python312}/bin/python3.12";
             UV_PYTHON_DOWNLOADS = "never";
-          };
+          } // hdf5Env;
           hook = ''
             # uv-installed manylinux wheels (numpy/h5py/pyarrow/...) dlopen libstdc++.so.6
             # and libz.so.1 at runtime; the pure devShell doesn't expose them on the loader

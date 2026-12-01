@@ -71,6 +71,10 @@ nix profile install github:vig-os/tessera                 # put `tessera` on PAT
 nix build   github:vig-os/tessera#wheel                   # the reproducible Python wheel (below)
 ```
 
+The Nix package and development shell support Linux and Apple Silicon (`aarch64-darwin`).
+Intel macOS (`x86_64-darwin`) is unsupported by the pinned nixpkgs; see
+[#545](https://github.com/vig-os/tessera/issues/545).
+
 ### 5. Nix dev shell (contributors)
 
 The repository is Nix-managed; the dev shell pins the exact toolchain and every native dependency
