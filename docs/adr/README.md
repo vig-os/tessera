@@ -6,6 +6,8 @@ Accepted / Superseded.
 
 | ADR | Decision (register id) | Status |
 |---|---|---|
+| [0071](0071-query-memory-and-verified-spill.md) | Query defaults and verified spill (#944) | Proposed |
+| [0070](0070-global-atomic-query-cuts.md) | Global atomic query cuts (#944) | Proposed |
 | [0069](0069-keyed-collection-provider.md) | Keyed collection provider (#944) | Proposed |
 | [0068](0068-wsi-schema-and-ome-zarr-ingest.md) | WSI schema and ingest | Accepted (owner, 2026-12-01) |
 | [0067](0067-collection-refs-version-edge-and-gc-through-members.md) | Refs, gc | Accepted (owner, 2026-11-26) |
