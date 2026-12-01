@@ -197,6 +197,7 @@ pub fn info(json: bool, out: &mut dyn Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(feature = "dicom", feature = "hdf5"))]
     use tessera_ingest::backends::BACKENDS_ALL;
 
     fn human() -> String {
@@ -229,7 +230,7 @@ mod tests {
             );
         }
 
-        // A default build has every generic lane on, so nothing is disabled. Under
+        // A full build has every lane on, so nothing is disabled. Under
         // `--no-default-features` the same line must name them instead of the ingest failing with a
         // parse error — that is the whole point of the total-enum/gated-handler split (ADR-0057 §6).
         let disabled = lines.next().unwrap();
@@ -373,17 +374,21 @@ mod tests {
                 .unwrap()
                 .iter()
                 .find(|b| b["name"] == n)
-                .unwrap()
-                .clone()
+                .cloned()
         };
-        assert!(by_name("hdf-compound")["version"].is_string());
-        assert!(by_name("raw").get("version").is_none());
+        if let Some(hdf) = by_name("hdf-compound") {
+            assert!(hdf["version"].is_string());
+        } else {
+            assert!(backends_disabled().contains(&"hdf-compound"));
+            assert!(tessera_ingest::backends::backend_version("hdf-compound").is_none());
+        }
+        assert!(by_name("raw").unwrap().get("version").is_none());
     }
 
-    /// ADR-0057 §6: the *name* set is build-invariant. Today no decoder feature exists, so the
-    /// compiled-in set is the whole set — and `info` says so rather than implying a lean build.
+    /// A full build carries every vendor reader and every default generic lane.
+    #[cfg(all(feature = "dicom", feature = "hdf5"))]
     #[test]
-    fn every_known_backend_is_compiled_in_today() {
+    fn full_build_compiles_every_known_backend() {
         assert_eq!(BACKENDS_ENABLED, BACKENDS_ALL);
         assert!(human().contains("disabled:   (none)"));
     }
