@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-18T20:04:26Z
-updated: 2026-11-18T21:12:06Z
+updated: 2026-12-01T03:44:00Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/903
-comments: 0
+comments: 1
 labels: feature, area:io
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-19T09:52:10.087Z
+synced: 2026-12-01T18:35:30.320Z
 ---
 
 # [Issue 903]: [feat(io): keyed read that takes rows from encoded sub-chunks without a scan — set-shaped get_many(keys, columns) with bytes-read counters](https://github.com/vig-os/tessera/issues/903)
@@ -76,4 +76,31 @@ The fork pin and the canonical codec profile; cold reads and object storage; tab
 ## Related
 
 #780 (keys, index), #781 (deltas), #904 (small-row profile: sub-chunk size), #905 (commit log), #654 / ADR-0062 (provider), ADR-0028 (hierarchy), ADR-0054 (caches). Harness: `bench/vortex-delta/` on nerdmachines/kit#98, stages 1c, 1d and 1f.
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 1, 2026 at 03:44 AM_
+
+From kit ADR 0024 (one typed vector model at two scales, proposed): https://github.com/nerdmachines/kit/pull/510. Status: **pending**. These are incremental requests on top of this issue's existing scope; nothing here reopens it.
+
+## For tessera#903 (keyed read / reader API — pending)
+
+- **Keyed visibility over sealed current + overlay** at one pinned
+  manifest_hash (`feature_id`-keyed), pinning the **session watermark
+  named under tessera#905** (`(sealed_current_manifest_hash,
+  log_watermark)`, authorisation checked at admission), with the
+  visibility-before-pruning rule and the outward-rounded bbox rules
+  requested on tessera#1061.
+- **The viewer handoff** — the honest claim: **one buffer (soa / soa-p)
+  or one buffer per touched chunk (soa-pc / cow / bucket / hybrid), valid
+  for the borrow, no edit during the borrow**. An in-process viewer
+  borrows; across a transport (the kit's #104 waist) the result copies.
+  The production pin across edits (immutable chunk generations plus a
+  copy fallback) is the kit's OQ11 / AC1; the reader API should admit
+  the generation handoff shape.
+
+
+
 

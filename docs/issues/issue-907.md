@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-18T20:57:34Z
-updated: 2026-11-18T20:57:43Z
+updated: 2026-12-01T03:44:01Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/907
-comments: 0
+comments: 1
 labels: feature, area:io
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-19T09:52:08.226Z
+synced: 2026-12-01T18:35:29.771Z
 ---
 
 # [Issue 907]: [feat(io): timer flush for low-rate capture — bounded staging latency (ADR-0027, unbuilt)](https://github.com/vig-os/tessera/issues/907)
@@ -46,4 +46,35 @@ For a slow stream, that means hours with nothing durable. At 10 Hz, one row grou
 - [ ] The timer adds no thread per table; one deadline wheel serves the writer.
 
 Related: #203, #794, #795, #908, #909, ADR-0026, ADR-0027.
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 1, 2026 at 03:44 AM_
+
+From kit ADR 0024 (one typed vector model at two scales, proposed): https://github.com/nerdmachines/kit/pull/510. Status: **pending**. These are incremental requests on top of this issue's existing scope; nothing here reopens it.
+
+## For tessera#907 (writer control — pending)
+
+- **Flush mechanics are tessera's; flush timing policy stays in the kit.**
+  Per `data-engine.md` §8, tessera owns *how* a flush happens (sealing
+  one delta product, advancing `sealed current`, truncating the log in
+  that order); the kit owns *when*, under **OQ10**'s vetoable default
+  (an idle-frame flush plus a 2 s hard upper bound). Shapes tessera#907
+  may add (a tessera-driven write fence, an overlay-size trigger) are
+  layered under the kit's timing policy, not replacing it.
+- **A flush emits one sealed delta product per flush** (keyed on
+  `feature_id`), carrying every row change committed since the last
+  flush under one `(sealed_current_manifest_hash, commit_hash)`
+  idempotency key; **`sealed current` advances before the log is
+  truncated** (`data-engine.md` §5). The kit's bench times metrics and
+  memory sampling at the flush boundary — a **proxy** reading sub-µs at
+  1 M — not tessera's serialisation and sealing; the real mechanics cost
+  is on this issue. Full compaction measures ~300–600 ms full-product at
+  1 M in the sustained session (ADR 0024 § 3.1) and runs off the
+  interactive path.
+
+
+
 
