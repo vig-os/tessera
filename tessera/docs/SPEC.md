@@ -252,7 +252,7 @@ shape, default 64³), `axes`, and `codec` (one of `"pcodec"`, `"zstd"`, `"auto"`
   and MUST NOT add a serialized key, preserving existing seals. For interleaved `[y,x,c]`, `["y","x"]`
   maps `[i_y,i_x,0]` to world; c never contributes distance. Planar column 2 MUST be a perpendicular unit
   normal, a coordinate completion rather than section thickness. Explicit affines MUST be finite and
-  linearly independent; unit-normal length and normalized orthogonality use absolute tolerance `1e-10`.
+  linearly independent; normal length and orthogonality cosines use absolute tolerance `1e-10`.
   Invalid declarations return typed `SpatialBinding`. `ArraySpec::index_to_world` accepts full storage-order
   indices; the low-level `WorldFrame` and spatial descriptor consume bound indices with planar zero completion.
   Generated volumetric downsampling refuses planar or reordered bindings. The legacy generated-volume

@@ -145,8 +145,8 @@ For planar interleaved `[y,x,c]` arrays, set `ArraySpec.spatial_axes = Some(vec!
 The names bind the first two affine columns; the third is a perpendicular unit normal, not section thickness.
 Use `spec.index_to_world(&[y, x, channel])?` for storage-order indices: channels do not change world position.
 Invalid bindings return `tessera_core::Error::SpatialBinding`; a binding requires a finite, non-degenerate frame
-and two or three unique, unambiguous axis names. Planar normal length and normalized orthogonality tolerate
-roundoff up to `1e-10`. Omitting the field retains the trailing-three-axis default and existing serialized bytes.
+and two or three unique, unambiguous axis names. Planar normal length and orthogonality cosines use absolute
+tolerance `1e-10`. Omitting the field retains the trailing-three-axis default and existing serialized bytes.
 The low-level spatial descriptor and `WorldFrame::voxel_to_world` require bound indices (`[y,x,0]` for a plane).
 Generated 3-D downsampling refuses planar/reordered bindings; the legacy OME-Zarr volume exporter refuses
 explicit bindings pending channel-aware export (#583).

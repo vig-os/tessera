@@ -297,7 +297,8 @@ impl ArraySpec {
             return Err(bad("affine columns must be linearly independent"));
         }
         if names.len() == 2 {
-            // Relative tolerance accommodates roundoff in an oblique unit-normal completion.
+            // Absolute tolerance 1e-10 applies to the normal length and orthogonality cosines,
+            // accommodating roundoff in an oblique unit-normal completion.
             let spacing = wf.spacing();
             if (spacing[2] - 1.0).abs() > 1e-10
                 || (dot(u, n) / spacing[0]).abs() > 1e-10
