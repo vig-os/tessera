@@ -983,7 +983,7 @@
             partitionType = "count";
             cargoExtraArgs = "--features tessera-ingest/full,tessera-cli/full";
             nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.python3 ];
-            cargoNextestExtraArgs = nextestFailOnNoTests + " --config-file ${pkgs.writeText "workspace-test.toml" (ratchetOutput "default" + ''
+            cargoNextestExtraArgs = nextestFailOnNoTests + " --profile default --config-file ${pkgs.writeText "workspace-test.toml" (ratchetOutput "default" + ''
               [profile.default.junit]
               path = "vendor-tests.xml"
             '')}";
