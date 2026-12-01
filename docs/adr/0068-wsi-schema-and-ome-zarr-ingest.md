@@ -199,8 +199,11 @@ lookup with lane-keyed declarations, for example `[package.metadata.tessera.deco
 containing `executed = [...]` and `excluded = {crate = "reason", ...}`. `executed` names the dependency packages
 whose code interprets that lane's source, including their decode-relevant transitive implementations; `excluded`
 explains each candidate that the lane does not execute for decoding. Declarations use dependency-edge/package
-selectors, resolving to `(name, version, source)` identities so duplicate copies are distinguishable. A shared
-helper may construct declarations, but no global inclusion or exclusion silently applies to every lane.
+selectors. All root, executed and excluded selector declarations are **version-free**: use dependency keys and
+edge paths to distinguish copies, never literal versions. Resolve them to `(name, version, source)` only against
+the build's lockfile. A dependency bump changes the resolved pin and digest, not the selector's validity; changed
+or ambiguous dependency topology requires review. A shared helper may construct declarations, but no global
+inclusion or exclusion silently applies to every lane.
 
 Enumerate candidates from that lane's optional and declared non-optional roots using the locked closure, which
 conservatively includes optional dependencies regardless of effective features. Every candidate must have exactly
@@ -221,10 +224,34 @@ are compiled into the `linked` library unit, keeping the current cache boundary 
 string. This is an extension of the root mechanism and a replacement of global classification, not a new global
 exception for JSON.
 
-For OME-Zarr, hash its sorted executed-package version/source identities and a versioned backend-selection tag
-`flate2=zlib-rs`; emit the matching `backends` value from that declaration. The lockfile does not reveal effective
-features. The future Gate B backend check validates the tag for the workspace's checked configurations only;
-reject user overrides, and do not extend that guarantee to arbitrary embedder builds.
+For OME-Zarr, declare derivation marker **`v3;`** because the backend tag changes pre-image composition
+(`decode_path.rs::PREIMAGE_VERSION` rule). Its encoding is
+`v3;pins=<existing sorted pin encoding>;backends={"flate2":"zlib-rs"}`, with the backend object in JCS form.
+This is a lane-specific derivation version, not a global replacement of `v2`: existing lanes retain their exact
+`v2;` bytes. Hash the OME-Zarr pre-image and emit the matching `backends` value from its declaration. The lockfile
+does not reveal effective features. The future Gate B backend check validates the tag for the workspace's checked
+configurations only; reject user overrides, and do not extend that guarantee to arbitrary embedder builds.
+
+Restore an **independent required-decoder assertion** from the codec **adapter registry**, separate from the
+root/classification metadata. Every source-decoder dispatch entry must register a non-empty requirement descriptor
+naming its root packages, executed transitive implementations and justified unused codec candidates; no default
+empty descriptor or unregistered dispatch branch is allowed. The JSON/bytes reader is registered too. The gate
+iterates the registry automatically, resolves these version-free package selectors, and asserts that each required
+executed identity is reachable and included in the lane's digest. Thus omitting a package from both roots and
+`executed` cannot hide it from the adapter's independent requirement. Descriptor contents remain reviewed source
+knowledge; the gate prevents missing registrations and stale test lists, not an author falsely declaring what
+code an adapter calls.
+
+Generate version/source-bump controls for every registry-required root and executed transitive package, including
+`serde_json`, `flate2`, `zlib-rs`, `zstd`, `blusc`, `zrip` and the Blosc-specific `lz4_flex` copy. Each must change
+the OME-Zarr digest; only lanes excluding that package must remain unchanged. Shared executed decoder bumps
+correctly affect every lane that uses them. `snap` is an explicit unused candidate while Snappy input
+is rejected: assert its lane-local exclusion and unchanged digest when bumped. If Snappy support is added, its
+adapter must declare snap executed and automatically gain the changing-digest control. This respects the owner's
+executed-only rule while testing snap's decision rather than silently forgetting it. Tests are generated from
+registered descriptors, not another hand-maintained codec list. As a negative control, omit a required package
+from both roots and `executed` while leaving the registry intact: required-decoder validation must fail even if
+no metadata candidate reaches it. Also test rejection of an adapter with an empty requirement descriptor.
 
 Negative controls must test membership rather than redundant reachability. In the real Blosc closure, removing
 flate2 as a direct root would still reach it transitively and is not a useful control. Instead **omit flate2 from
@@ -232,9 +259,11 @@ the lane classification** while retaining Blosc: the still-reachable candidate m
 separate standalone-gzip fixture with no Blosc root, remove the non-optional flate2 root while retaining its
 executed declaration: validation must fail because an executed selector has no reachable candidate.
 
-For lane-locality, bump only `serde_json` in a synthetic lock resolution containing Arrow/Parquet's optional JSON
-edge: OME-Zarr's digest must change, while Arrow/Parquet pre-images, digests and fixed-input corpus seals remain
-identical. More generally, a crate executed only by lane A must move only A's digest when bumped; a constant
+For lane-locality in prerequisite 0c, use a **synthetic OME-Zarr lane**, since the real feature does not exist yet.
+Bump only `serde_json` in its synthetic lock resolution containing Arrow/Parquet's optional JSON edge: only the
+synthetic lane's digest must change, while Arrow/Parquet pre-images, digests and fixed-input corpus seals remain
+identical. Repeat this test against the real registered OME-Zarr lane in step 6c before recipe emission.
+More generally, a crate executed only by lane A must move only A's digest when bumped; a constant
 digest or a global JSON inclusion must fail. Also bump `flate2` and `zlib-rs` independently and require the
 OME-Zarr digest to change. Test changed source identities as well as versions, and keep the untouched-lane
 byte-equality assertion. These controls are prerequisites 0a–0c, before any OME-Zarr reader or codec integration;
@@ -407,7 +436,7 @@ are generated from small checked-in recipes. These are proposed sub-issues, not 
 | 0 | #454 vendor-feature isolation (external) | None | Reduced CLI/library graphs omit HDF5 |
 | 0a | Per-lane classification replacement (350) | None | Existing pre-images and corpus seals byte-identical |
 | 0b | Declared-root/package resolution (350) | 0a | Non-optional/aliased roots; duplicate identities resolved |
-| 0c | Lane-local digest controls (400) | 0b | JSON bump affects only OME lane; missing classifications fail |
+| 0c | Lane-local digest controls (400) | 0b | Synthetic OME lane JSON bump; missing classifications fail |
 | 1 | Planar spatial binding (350) | None | Channel-independent world coordinates; bad bindings refused |
 | 2 | Stored-level geometry resolver (350) | 1 | Generated/imported frames; anisotropic 3×/7× transforms |
 | 3 | Built-in `wsi` schema (400) | 1, 2 | Blocks, samples, tiers, source and recipe constraints |
@@ -417,8 +446,9 @@ are generated from small checked-in recipes. These are proposed sub-issues, not 
 | 5b | Direct gzip/zstd adapters (350) | 5a | Reference pixels, corrupt/truncated chunks refused |
 | 5c | Blosc adapter (400) | 5a | Reference profiles, shuffle/bitshuffle, limits and bad headers |
 | 5d | Encoder feature-isolation gate (400) | 5b, 5c | Paired encoder closures equal; gzip negative control fails |
-| 6b | Concrete lane/backend gates (400) | 0c, 5d | Flate2/zlib-rs bumps and conflicting backend controls |
-| 6c | Per-lane recipe emission (300) | 6b | Digest/backend tag agree; unrelated lanes unchanged |
+| 6a | Required-decoder adapter registry (350) | 0c, 5d | Missing/empty descriptors and double omissions fail |
+| 6b | Concrete lane/backend gates (400) | 6a | Registry-wide bump controls and conflicting backend checks |
+| 6c | Per-lane recipe emission (350) | 6b | Real JSON isolation repeated; OME v3, other lanes v2 |
 | 7 | Conversion attestation/inventory (350) | 3, 6c | Missing parent/facts and store mutation fail |
 | 8 | Bounded staging to encoder (400) | 5d | Fixed chunks, exact u8, atomic publication |
 | 9 | Multi-level orchestration (350) | 2, 3, 7, 8 | N levels → N arrays; no rebuild/siblings |
