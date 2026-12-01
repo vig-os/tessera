@@ -45,7 +45,7 @@ members only; attaching a source requires its declared parent version to match t
 **Proposed repository primitive: a shared GC lease, not a durable statement pin.** Today's repository readers
 take no lock (`tessera-io/src/repo.rs:36`); `set_pin`/`remove_pin` take the exclusive writer lock
 (`tessera-io/src/repo/pins.rs:49`, `:86`) and write durably. Source citations checked against `origin/dev`
-`af9b5c68` (2026-12-01).
+`a3dccd0f` (2026-12-01).
 Neither supplies the read protection needed here. Add a separate, stable `gc.lock` file, created durably at
 repository initialization. Admission opens it **read-only** and acquires an OS shared `flock` before resolving
 any ref or address. The statement retains that open-file lease until all scans, functions and asynchronous
@@ -231,14 +231,15 @@ It is the newest source, publishes no state, advances no ref, and is invisible t
 Temporary writes for its private snapshot follow ADR-0071; they never become repository commits. Reusing
 an entry in aliases shares this overlay; different overlays require explicitly different entries.
 
-The result must equal committing those operations on top of the same admitted state and querying that state
-with the same function configuration. This includes text statistics, embeddings and graph adjacency, not only
-relational scans. Cache correction or explicit refusal follows D3. Sealed-member key pruning still applies;
-adding an overlay is not permission to scan every sealed payload. Caller deltas use ADR-0071's built-in memory,
-spill-byte and file quotas; a caller need not provide caps. Their immutable batches may be streamed into verified
-private runs before execution to release retained memory. Account whole backing allocations, not just Arrow
-slices. Memory pressure triggers spill; disk/quota/I/O or an indivisible unspillable value gives an explicit error,
-never truncation. Caller deltas are labelled hypothetical changes on top of the one committed cut.
+The result must equal committing those operations on top of the same admitted state and querying that state with the
+same function configuration. This includes text statistics, embeddings and graph adjacency, not only relational scans.
+Cache correction or explicit refusal follows D3. Sealed-member key pruning still applies; adding an overlay is not
+permission to scan every sealed payload. Caller deltas use ADR-0071's built-in memory, spill-byte and file quotas; a
+caller need not provide caps. Missing classification/field definitions use ADR-0071's encrypted unknown-tier path,
+without classification admission refusal. Their immutable batches may be streamed into verified private runs before
+execution to release retained memory. Account whole backing allocations, not just Arrow slices. Memory pressure
+triggers spill; disk/quota/I/O or an indivisible unspillable value gives an explicit error, never truncation. Caller
+deltas are labelled hypothetical changes on top of the one committed cut.
 
 ## Memory, integrity and failure costs
 
