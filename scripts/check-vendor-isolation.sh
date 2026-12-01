@@ -3,7 +3,7 @@
 set -euo pipefail
 workspace=${TESSERA_WORKSPACE:-"$(dirname "$0")/../tessera"}
 cd "$workspace"
-for package in tessera-cli tessera-ingest tessera-core tessera-io tessera-py; do
+for package in tessera-cli tessera-ingest tessera-core tessera-io tessera-py tessera-wasm; do
   graph=$(cargo tree --locked --offline -e normal -p "$package" --no-default-features)
   if [[ "$graph" == *hdf5* ]]; then
     echo "$package: lean normal dependency graph contains HDF5" >&2

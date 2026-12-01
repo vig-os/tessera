@@ -25,7 +25,7 @@ installers = ["shell"]
 # This is the whole point of the broad channel — `static-hdf5` → `hdf5-metno-sys/static` (builds
 # HDF5 2.2.0 from source). SAFE for determinism: HDF5 is read-only *input* (we encode to
 # Vortex/pcodec), never in the sealed byte-path, so the bundled libhdf5 can't move a content_hash.
-features = ["static-hdf5"]
+features = ["full", "static-hdf5"]
 # Build ONLY the package that ships a binary (`cargo build --package tessera-cli`), not the whole
 # workspace (#647). The default `--workspace` build also compiled the `tessera-py` cdylib and
 # `tessera-wasm`, which this channel never ships (the wheel comes from the nix channel). Worse,

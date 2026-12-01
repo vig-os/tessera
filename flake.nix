@@ -247,6 +247,7 @@
           "tessera-io/cloud"
           "tessera-cli/cloud"
           "tessera-cli/sql"
+          "tessera-cli/full"
         ];
 
         # A RAM-backed TMPDIR for every check that runs tessera's tests through cargo (#793). The tests measure
@@ -674,7 +675,7 @@
         tessera-cli-cloud = craneLib.buildPackage (commonArgs // {
           inherit cargoArtifacts;
           pname = "tessera-cli-cloud";
-          cargoExtraArgs = "-p tessera-cli --features cloud";
+          cargoExtraArgs = "-p tessera-cli --features full,cloud";
           doCheck = false;
         });
 
@@ -687,7 +688,21 @@
         tessera-cli = craneLib.buildPackage (commonArgs // {
           inherit cargoArtifacts;
           pname = "tessera-cli";
-          cargoExtraArgs = "-p tessera-cli";
+          cargoExtraArgs = "-p tessera-cli --features full";
+          doCheck = false;
+          meta.mainProgram = "tessera";
+        });
+
+        # No native HDF5 input, including during dependency preparation.
+        tessera-cli-lean = let
+          leanArgs = commonArgs // {
+            buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+            cargoExtraArgs = "-p tessera-cli --no-default-features";
+            doCheck = false;
+          };
+        in craneLib.buildPackage (leanArgs // {
+          cargoArtifacts = craneLib.buildDepsOnly leanArgs;
+          pname = "tessera-cli-lean";
           doCheck = false;
           meta.mainProgram = "tessera";
         });
@@ -827,6 +842,7 @@
         packages = {
           default = tessera-cli;
           tessera = tessera-cli;
+          tessera-lean = tessera-cli-lean;
           tessera-cloud = tessera-cli-cloud;
           wheel = tessera-wheel;
         };
@@ -1082,6 +1098,7 @@
             doInstallCargoArtifacts = false;
             pnameSuffix = "-feature-snapshots";
             buildPhaseCargoCommand = ''
+              TESSERA_WORKSPACE="$PWD" bash ${./scripts/check-vendor-isolation.sh}
               TESSERA_WORKSPACE="$PWD" bash ${./scripts/feature-snapshots.sh} "$TMPDIR/snapshots"
               # `--exclude='*.md'` skips the directory's README (the reviewer-facing explainer);
               # every `<crate>.txt` is still compared, and a snapshot that vanished still shows up
