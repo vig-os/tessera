@@ -37,29 +37,33 @@ fresh context on each execution, never at preparation. An explicit version witho
 members only; attaching a source requires its declared parent version to match that entry.
 
 **Proposed repository primitive: a shared GC lease, not a durable statement pin.** Today's repository readers
-take no lock (`tessera-io/src/repo.rs:36`); `set_pin`/`remove_pin` take the exclusive writer lock and fsync.
+take no lock (`tessera-io/src/repo.rs:36`); `set_pin`/`remove_pin` take the exclusive writer lock
+(`tessera-io/src/repo/pins.rs:49`, `:86`) and write durably. Source citations checked against `origin/dev`
+`2b20d658` (2026-12-01).
 Neither supplies the read protection needed here. Add a separate, stable `gc.lock` file, created durably at
 repository initialization. Admission opens it **read-only** and acquires an OS shared `flock` before resolving
 any ref or address. The statement retains that open-file lease until all scans, functions and asynchronous
 read tasks have stopped, including cancellation and errors. No ref is written, no fsync is performed, and no
 writer lock is acquired by statement admission. Multiple readers, including separate processes, share the lease.
 
-Every repository reclamation path, including gc and future #906 retention deletion, must acquire `gc.lock`
-exclusively **before** the existing writer lock and hold both throughout marking and sweeping. Ordinary commits,
-ref advances and pin operations keep only the existing writer lock; they can proceed while statements hold
-leases. No path holding the writer lock may wait for the GC lease: reclaim is a separate operation. Thus once
-a reader holds its lease, every object it resolves stays present, even if its lineage is forgotten or compacted.
+Every repository reclamation path, including gc and future #906 retention deletion, takes the **writer lock
+first**, then attempts a **nonblocking** exclusive `gc.lock`. If a reader holds a shared lease, gc releases the
+writer lock immediately and returns `GcBusy` before marking or sweeping. On success it holds both locks through
+marking and sweeping. No path may wait for `gc.lock` while holding the writer lock, upgrade a shared lease, or
+retry automatically. Readers take only a shared lease, so there is no wait cycle. Ordinary commits, ref advances
+and pin operations keep only the writer lock and can proceed while statements hold leases. A reader's lease
+therefore preserves every object it resolves even if its lineage is forgotten or compacted.
 The lease protects the whole repository's objects, not only the selected roots; member closure remains checked.
 Fragment and memory handles separately retain bytes outside the repository through flush/seal (#910).
 
-Both admission and reclamation use nonblocking lease acquisition: a conflicting holder returns a typed
-`SnapshotBusy` or `GcBusy` error before resolving refs or making changes. There are no automatic retries or
-expiry guesses. A collector holding the exclusive lease rejects new statements, including while it waits for the
-writer lock;
-there is no latency bound on that interval, but admission does not queue behind it. A long-running reader can
-indefinitely defer all reclamation; operator-triggered
-gc must report this cost. The OS releases the lease when the last descriptor closes, including after a crash;
-use close-on-exec, do not pass handles to child processes, and account for inherited descriptors after fork.
+Admission uses nonblocking shared lease acquisition; a conflicting collector returns `SnapshotBusy` before
+any ref is resolved. Reclamation's exclusive attempt is also nonblocking; waiting for the writer lock does not
+hold `gc.lock`, so queries continue during a long commit ahead of gc. Once gc holds both locks, new statements
+return `SnapshotBusy` instead of queuing behind its sweep. There is no sweep-duration bound. A long-running
+reader can indefinitely defer all reclamation; operator-triggered gc must report this cost. There are no
+automatic retries or expiry guesses. The OS releases the lease when the last descriptor closes, including
+after a crash; use close-on-exec, do not pass handles to child processes, and account for inherited descriptors
+after fork.
 Independent statements use independent open-file descriptions, so dropping one cannot unlock another's lease.
 
 This is a **repository layout 3 proposal**, extending ADR-0067 D1 with the required `gc.lock` file and marker
@@ -281,12 +285,16 @@ remain kit's responsibility (ADR-0067 D9); this provider only evaluates the supp
 | Persistent epochs | Reject; needs coordinator | Writable registration | Crash fencing across processes |
 | GC grace period | Reject; query can outlast it | No admission writes | Live reader can lose objects |
 | Shared writer lock | Reject; blocks commits | Read-only; writers stall | OS cleanup; local processes |
+| GC lease before writer lock | Reject; equally safe | Rejects queries while waiting for commits | Same OS cleanup |
 
 The chosen lease deliberately trades reclamation concurrency for simple, provable read-only and multi-process
 correctness. It creates no durable roots or statement names. Per-object reader registration could permit gc
 beside queries, but requires a separately designed writable coordinator and crash fencing; it is not silently
 assumed to exist. A repository-wide lease also has an admission cost during gc: explicit busy errors rather
-than hidden retry latency. Existing user pins retain ADR-0067's durable retention/history meaning.
+than hidden retry latency. Writer-first GC with a nonblocking lease attempt is equally sound and avoids the
+lease-first order's unnecessary SELECT rejection while waiting for a long commit. A failed attempt holds the
+writer lock only long enough to release it; it never waits on a reader. Existing user pins retain ADR-0067's
+durable retention/history meaning.
 
 ## Conformance fixtures and implementation proof
 
@@ -317,7 +325,10 @@ handle to forget its lineage and publish a compaction, then assert gc returns `G
 and an ordinary commit still
 completes. Drop one of two independent leases; gc stays busy until the other and all its read tasks stop. Kill
 the reader process and assert gc can acquire the lease after its last descriptor closes, with no stale records.
-In the reverse order, hold gc's exclusive lease and assert admission returns `SnapshotBusy` before any ref read.
+Hold a long commit at a deterministic gate, start gc waiting for the writer lock, and assert new queries still
+acquire shared leases. After the commit releases, gc must return `GcBusy` and release the writer lock if any
+reader remains, without marking or sweeping. With no readers, hold gc after both locks are acquired and assert
+admission returns `SnapshotBusy` before any ref read.
 Instrument filesystem mutations to prove SELECT creates no files, changes no pins and issues no fsync; test
 missing lock files, unsupported locking, read-only mounts and old-layout refusal. The layout marker and lock
 file must survive initialization crash injection together; an incomplete repository is refused, never repaired
@@ -327,23 +338,26 @@ cannot bypass the refusal. Graph fixtures assert canonical key order independent
 The hybrid fixture uses visible nodes a,b,c,d with vector distances 0,1,2,3 to the query; P rejects b and accepts
 a,c,d. The traversal seed is s for eligible-set and expand-then-rank. Nodes s and x have no scorable vectors.
 Directed edges s→b, s→c, s→x, x→c, a→d and b→c use hop bound 2 and seed exclusion: seed keys are never emitted,
-including when the cycle c→s reaches s again. Seed-then-expand instead uses the ranked seed a. For k=1,
+including when a cycle reaches s again. Seed-then-expand instead uses the ranked seed a. For k=1,
 eligible-set returns c, seed-then-expand starts at a and returns d, expand-then-rank cuts to b then P returns
-empty. Add a deleted edge s→a, an obsolete row scoring ahead of a, tied candidates resolved by key, and a cycle
-c→s. The oracle must replay these changes before enumerating paths and scoring. BM25 and nested text/vector cuts
+empty. Add the cycle c→s, a deleted edge s→a, an obsolete row scoring ahead of a, and tied candidates resolved
+by key. The oracle must replay these changes before enumerating paths and scoring. BM25 and nested text/vector cuts
 get analogous fixtures; candidate filtering must not accidentally recompute BM25 on a smaller corpus.
 
 ## Ordered implementation sub-issues (list only; do not file)
 
-All steps remain under #944 unless a primitive's existing owner is named. Each is a separate reviewable change
-of **at most 400 changed lines including tests and documentation**; split further before implementation if needed.
+All steps remain under #944 unless a primitive's existing owner is named. Each step is **one commit of at most
+400 changed lines including tests and documentation**, reviewed per commit; split further before implementation
+if needed. Steps 1–3 form one PR, reviewed per commit, because the layout marker, reader lease and gc enforcement
+must become available together. Their combined PR may exceed 400 lines; the limit applies to each commit.
+Later steps can each land in their own PR.
 No step bypasses prerequisite #666–#668, #780, #781, or ADR-0067's required repository primitives.
 
 | Step | Change (tests and docs included) | Depends on | Line cap |
 |---|---|---|---|
 | 1 | Layout 3 marker, stable `gc.lock`, strict open/init and read-only tests | ADR-0067 layout 2 | 300 |
 | 2 | Shared snapshot lease, descriptor lifetime, crash and multi-process tests | 1 | 350 |
-| 3 | GC exclusive lease before writer lock, busy errors, commit-concurrency tests | 2 | 350 |
+| 3 | Writer lock first, nonblocking GC lease, busy errors and concurrency tests | 2 | 350 |
 | 4 | Context types, dependency registration, alias reuse and admission leases | 2–3; #666–#668 | 350 |
 | 5 | Writer adapter and atomic sealed/suffix coverage tests | 4; #905, #910 | 400 |
 | 6 | Logical schema/envelope, nested-cohort refusal and logical-table scope tests | 4; #780, #781 | 350 |
