@@ -52,8 +52,23 @@ these public defaults. Never claim a measured crossover point or fit to a partic
 `memory.max` and `memory.current` at the current cgroup v2 and every visible ancestor, not just host RAM. Include
 finite address-space limits and host available memory. If ancestry/limits cannot be established, require a
 supervisor-supplied effective limit and usage probe or refuse `MemoryLimitUnavailable`; never silently treat an
-unknown pod limit as unlimited. Other platforms need an equivalent probe or explicit supervised bounds. See the
+unknown pod limit as unlimited. Supported native platforms have defaults below, without caller caps. See the
 [kernel cgroup-v2 contract](https://docs.kernel.org/admin-guide/cgroup-v2.html).
+
+For cgroup v1, resolve the memory-controller mount and membership through the same proc files. Read
+`memory.limit_in_bytes` and `memory.usage_in_bytes` through applicable ancestors and cross-check
+`memory.stat`'s `hierarchical_memory_limit`; unlimited/sentinel values are bounded by host physical memory.
+Do not count memory+swap as available RAM. Without a memory controller, use native host physical memory and
+`/proc/meminfo` MemAvailable, still intersecting finite process address-space limits and current virtual usage.
+The [v1 memory contract](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html) defines these counters.
+
+On macOS use `sysctlbyname("hw.memsize")` for physical L and `host_statistics64(HOST_VM_INFO64)` with `host_page_size`
+for conservative free-plus-inactive page headroom; do not double-count overlapping speculative or purgeable pages.
+Intersect finite process limits with current task virtual usage. These are the native defaults, not a platform-name
+refusal. See Apple's [physical-memory
+selector](https://github.com/apple-oss-distributions/xnu/blob/main/libkern/libkern/sysctl.h) and [host statistics
+definitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/host_info.h). Only genuinely
+unavailable/inconsistent probes require supervised bounds or `MemoryLimitUnavailable`.
 
 At executor startup, let L be the smallest effective hard limit, H the minimum currently available headroom
 across those constraints, and R = max(64 MiB, L/8) reserved for baseline/unmanaged growth. Set managed pool
@@ -117,13 +132,14 @@ any unsupported operator that needs spill is refused with its name instead of us
 
 An explicit `spill_root` is validated exactly and never redirected. Without one, apply this **declared selection
 policy** before reading data: try `$XDG_CACHE_HOME/tessera/spill` (or `$HOME/.cache/tessera/spill`), then
-`$SLURM_TMPDIR/tessera-spill-<uid>`, `$TMPDIR/tessera-spill-<uid>`, then `/var/tmp/tessera-spill-<uid>`.
-Unset candidates are skipped. Validate the nearest existing parent before creation and revalidate the opened
-root descriptor afterwards. On Linux use `fstatfs` plus the mount ID/type from mountinfo; NFS (`NFS_SUPER_MAGIC`,
-including NFSv4), other network filesystems, tmpfs/ramfs and unknown/unverified backing stores are ineligible.
-The first backend allowlist is local ext4/XFS/Btrfs with coherent locks; other filesystems/platforms need a
-verified backend. Overlay mounts require verifying their backing filesystem, not trusting the overlay name.
-Filesystem type detection follows [fstatfs(2)](https://man7.org/linux/man-pages/man2/statfs.2.html).
+`$SLURM_TMPDIR/tessera-spill-<uid>`, `$TMPDIR/tessera-spill-<uid>`, then `/var/tmp/tessera-spill-<uid>`. Unset
+candidates are skipped. Validate the nearest existing parent before creation and revalidate the opened root descriptor
+afterwards. On Linux use `fstatfs` plus the mount ID/type from mountinfo; NFS (`NFS_SUPER_MAGIC`, including NFSv4),
+other network filesystems, tmpfs/ramfs and unknown/unverified backing stores are ineligible. The native allowlist is
+local ext4/XFS/Btrfs on Linux and local APFS/HFS+ on macOS, with coherent locks; macOS validates `fstatfs` type and
+local-mount flags. Other filesystems/platforms need a verified backend. Overlay mounts require verifying their backing
+filesystem, not trusting the overlay name. Filesystem type detection follows
+[fstatfs(2)](https://man7.org/linux/man-pages/man2/statfs.2.html).
 
 Select the first eligible writable disk-backed private root. Record the selected path and rejected-candidate
 reasons in the plan/EXPLAIN and startup diagnostics; this is explicit environment selection, not an I/O-error
@@ -184,8 +200,13 @@ the admitted table/column sensitivity declarations. The policy is part of query 
 external PHI gate. Propagate the maximum tier of **all** fields used, including predicates, joins, keys, order,
 graph edges and aggregates, into derived state. A count or score can disclose a sensitive selection too. There
 is no implicit downgrade by projection/aggregation. An unclassified source, no matching FieldSpec/column contract
-or a UDF with unknown classification flow is `unknown`. Resolved registered schema tiers, including their
-specified defaults, remain binding; an explicit Unknown source cannot be downgraded by an absent-field default.
+or a UDF with unknown classification flow is `unknown`, treated as `identifying` for spill purposes. This
+never causes an admission refusal, including for generic ingest or caller deltas with no field definitions.
+Explicit registered tiers remain binding. An omitted serialized tier is `unknown` for spill even though the
+legacy serde `Sensitivity` default is Public: preserve declaration presence from the authenticated source schema
+before applying serde defaults. Programmatic schemas likewise need explicit classification provenance to permit
+plaintext. Missing/uncertain provenance encrypts; do not infer Public from a default or infer PHI from field names.
+This changes spill policy, not the core enum, existing sealed bytes or schema migration rules.
 
 | Effective tier for the job | Spill policy |
 |---|---|
@@ -193,12 +214,12 @@ specified defaults, remain binding; an explicit Unknown source cannot be downgra
 | `coded` | Plaintext permitted; ADR-0040's vocabulary classification must actually be declared |
 | `sensitive` | All job values and logical schema/context metadata encrypted with a fresh in-memory job key |
 | `identifying` | Same mandatory encryption; plaintext is never permitted, even for individual runs |
-| `unknown` / unresolved | Refuse `SpillSensitivityUnknown` at admission until classification is supplied |
+| `unknown` / unresolved / omitted | Encrypted exactly like `identifying`; no classification admission refusal |
 
-If any dependency is sensitive/identifying, encrypt the entire job from its first run, including derived
-keys/statistics and logical headers or value-bearing indexes. Do not write a public run first and upgrade later. Unknown
-taint refuses before execution even if the query might fit in memory. Operators/UDFs lacking a proved tier
-propagation contract refuse; de-identification must produce explicitly classified input, not a spill override.
+If any dependency is sensitive/identifying/unknown, encrypt the entire job from its first run, including derived
+keys/statistics and logical headers or value-bearing indexes. Do not write a public run first and upgrade later.
+Operators/UDFs lacking a proved tier propagation contract propagate unknown and use encryption. Classification
+alone never refuses an in-memory or spilling query; de-identification needs explicitly classified input.
 
 Use an audited XChaCha20-Poly1305 AEAD implementation, separate from product age envelopes. Generate one 256-bit
 job key and a random 128-bit nonce prefix from the OS CSPRNG; each encrypted chunk uses that prefix plus a unique
@@ -214,6 +235,11 @@ construction](https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-po
 The key lives only in an accounted, locked, non-dumpable memory allocation; disable core dumps for the encrypted
 executor, avoid key copies/fork/exec inheritance, and zeroize it after all workers stop on completion, error or
 cancellation. Failure to lock/protect key memory returns `EncryptedSpillUnavailable`, never plaintext fallback.
+On Linux, `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0` affect the entire executor OS process, including an embedding
+Python host: core dumps and ordinary debugger/ptrace attachment are disabled. Do not restore dumpability when
+one query ends while other keys may live; these settings persist until process exit. macOS uses locked key
+pages and process-wide `RLIMIT_CORE=0`, without Linux prctl. An application requiring host core/debug access
+must place the executor in a separate process itself; this design adds no implicit fork or key transport.
 The key is never written to job metadata, logs, checkpoints, backups or a recovery key store. Process exit loses
 it; crash cleanup does not decrypt or resume orphan runs. Privileged host memory snapshots/hibernation and
 plaintext application/scan memory are outside this spill-at-rest guarantee and need host-level protection.
@@ -321,11 +347,20 @@ to the corresponding infinity. These are declared provider semantics, applied eq
 SUM uses the exact state too, with a single final result-range check rather than order-dependent partial
 overflow. FILTER/DISTINCT are applied with the same SQL equality/null semantics before updating that state.
 
+Float MIN/MAX also use an explicit deterministic adapter in both paths. Canonicalize every NaN sign/payload
+and signaling form to the positive quiet NaN (Float32 0x7fc00000, Float64 0x7ff8000000000000), then compare by
+IEEE total order: -infinity < finite negatives < -0 < +0 < finite positives < +infinity < canonical NaN.
+Ignore NULL; empty/all-NULL returns NULL. Thus MIN selects a number before NaN, MAX selects NaN if present,
+and the two zero signs select -0 for MIN and +0 for MAX when both occur. Store winner bits plus a presence flag;
+merge uses the identical comparator, making the state associative/commutative. Charge and serialize that state
+without invoking a native DataFusion floating selector. Test NaN payload/sign variants, infinities, both zero
+signs and NULL across no-spill/forced-spill and 1/2/8 partitions.
+
 S13 installs the query contract through the session-registration helper and validates final physical plans,
 including grouped and window variants. All supported Tessera SQL entry points use that gate; registration into
 an external DataFusion session without the contract is refused before scanning, rather than silently promising
 host-native aggregates are deterministic. S13 replaces/rejects native aggregate plans accordingly:
-no default float SUM/AVG partial reducer is allowed to escape through a different physical plan. Other floating
+no default float SUM/AVG/MIN/MAX partial reducer is allowed to escape through a different physical plan. Other floating
 aggregates/UDAFs need an explicitly deterministic adapter or refuse at admission in every budget mode. The
 2176-bit state, counts, flags and merge buffers are charged and inherit input sensitivity. This adds CPU/state
 cost per group; no performance number is claimed. Conformance uses `[1e16, 1, -1e16]` (SUM 1, AVG rounded 1/3),
@@ -396,7 +431,7 @@ post-change pass with actual exit codes; no runtime implementation is included i
 | Stable numeric result | Ties, scores and corpus stats agree across budgets/run boundaries/partitions |
 | Plain float aggregates | SUM/AVG exact oracle, memory/spill, 1/2/8 partitions; special values and cancellation |
 | Spill lock order | Shared GC -> manager allowed; no manager -> repository edges; writer/gc overlap completes |
-| Sensitivity/backup | public/coded clear, protected tiers AEAD, unknown refuses; backup has no PHI/key plaintext |
+| Sensitivity/backup | Explicit public/coded clear; protected/unknown/omitted tiers AEAD; backups contain no keys |
 | Memory limits | Small/nested cgroups reduce grants or refuse before data; unresolved limits never use host RAM |
 | Thread/partition split | Sum reservations <=G and runnable CPU permits <=T at TESSERA_MAX_THREADS=1/2/8 |
 | HPC root selection | NFS home selects validated local scheduler/tmp scratch; explicit NFS and tmpfs refuse |
@@ -413,6 +448,15 @@ post-change pass with actual exit codes; no runtime implementation is included i
 | Source eviction | Dropping a memory cache reads the same durable cut; reader-principal charges persist until close |
 | Default selection | Reference run records managed/RSS/disk costs separately; review defaults |
 
+Generic-ingest and caller-delta fixtures omit field definitions/classifications and run both a fitting query
+and forced spill without caller caps. Both succeed with identical rows; every spill is encrypted. A legacy schema
+with `patient_id` but no serialized tier also encrypts despite serde's Public default. Explicit Public/Coded is
+tested separately. Inject missing declaration provenance and unknown UDF flow: encrypted, never classification
+refusal. Genuine key-lock/crypto failures still return `EncryptedSpillUnavailable`, never plaintext fallback.
+Native-platform fixtures exercise cgroup-v1 ancestor limits, unlimited host defaults and macOS physical/available
+probes with the same pool fractions; absent probes are distinguished from an unsupported platform shortcut.
+Embedding-host tests observe the documented process-wide core/debug setting until exit and key cleanup.
+
 ## Ordered implementation sub-issues (list only; do not file)
 
 All are under #944; each step is one commit with at most 400 changed lines including tests and docs, reviewed per
@@ -421,10 +465,10 @@ The provider enables spill only after the operators it supports have conformance
 
 | Step | Change | Depends on | Line cap |
 |---|---|---|---|
-| S1 | Cgroup-aware defaults, admission probes and metrics schema | ADR-0062 scan budgets | 400 |
+| S1 | Native v1/v2/macOS defaults, admission probes and metrics schema | ADR-0062 scan budgets | 400 |
 | S2 | Shared thread/partition grants, Arrow accounting and merge reserves | S1 | 400 |
 | S3 | Local-root selection, lock order and cross-process quota reservations | S2 | 400 |
-| S4 | Tier/AEAD key contract, frames and anchored BLAKE3 proofs | S2–S3 | 400 |
+| S4 | Tier presence/provenance, AEAD key contract and anchored proofs | S2–S3 | 400 |
 | S5 | Bounded verified run writer/reader, publication and corruption tests | S4 | 400 |
 | S6 | External sort runs and bounded merge primitive | S5 | 400 |
 | S7 | Completion/cancellation/orphan cleanup and creation-crash tests | S3, S5–S6 | 400 |
@@ -433,7 +477,7 @@ The provider enables spill only after the operators it supports have conformance
 | S10 | Exact ranking spill adapter and deterministic score ordering | S8; #769 | 350 |
 | S11 | BM25 external statistics and fixed reduction-order tests | S8; #775 | 400 |
 | S12 | Committed-source/catalog metadata eviction to same-cut durable ranges | S6–S7; ADR-0070 P8–P9 | 350 |
-| S13 | DataFusion verified spill and exact SUM/AVG accumulators | S6–S8; ADR-0069 step 10 | 400 |
+| S13 | DataFusion verified spill and SUM/AVG/MIN/MAX adapters | S6–S8; ADR-0069 step 10 | 400 |
 | S14 | Forced-spill hybrid/replay oracle and budget/run-boundary matrix | S9–S13 | 400 |
 | S15 | Multi-process quota, cancellation, crash and read-only conformance | S7, S14 | 400 |
 | S16 | Reference defaults plus manager/AEAD/aggregate contention measurements | S15 | 350 |
