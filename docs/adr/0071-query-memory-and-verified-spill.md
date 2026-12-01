@@ -19,7 +19,7 @@ this storage layer does not implement the commit protocol. No spill file becomes
 commit or a substitute for the one canonical encoder. Temporary encoding can be versioned independently because
 queries never resume it after a crash. Source integrity and authorization remain their existing contracts.
 
-## D1 — Fixed defaults, reservations and scope
+## D1 — Capacity-aware defaults, reservations and scope
 
 A query gets a managed-memory grant and finite disk/file quotas **without caller configuration**. Exceeding the
 managed-memory high-water mark triggers spill, not immediate resource exhaustion. Callers may override limits
@@ -28,16 +28,16 @@ versioned query configuration. A token/plan records the effective configuration;
 
 | Setting | Proposed initial default | Basis / measurement status |
 |---|---|---|
-| Managed workspace per statement | 256 MiB | Engineering starting value; unmeasured |
-| Spill trigger | 75% of managed grant | Leaves room to flush and merge; unmeasured |
-| Executor managed pool | 1 GiB | Four default grants; unmeasured |
+| Managed workspace per statement | Up to 256 MiB; formula below | Engineering starting value; unmeasured |
+| Spill trigger | At most 75%; reserve-aware below | Leaves merge workspace; unmeasured |
+| Executor managed pool | Up to 1 GiB; effective-memory bounded | Engineering ceiling; unmeasured |
 | Committed source-cache ceiling | 256 MiB within executor pool | Evictable before query admission; unmeasured |
 | Concurrent admitted grants per executor | 4 | Finite aggregate admission; unmeasured |
 | Live spill bytes per statement | 8 GiB | Finite disk use including merge peaks; unmeasured |
 | Spill-root aggregate bytes across processes | 32 GiB | Four default disk quotas; unmeasured |
 | Live spill files per statement | 64 | Includes unfinished outputs; unmeasured |
 | Maximum merge fan-in | 16 | Limits simultaneous input buffers; unmeasured |
-| Encoded frame target/maximum | 1 MiB | Bounded verification buffer; unmeasured |
+| IPC plaintext chunk maximum | 1 MiB | Tag/proof overhead reserved separately; unmeasured |
 
 These numbers are **provisional engineering defaults awaiting measurement**, not benchmark results or
 owner-selected budgets. They are concrete placeholders pending S16: the implementation supplies them by default
@@ -47,6 +47,39 @@ cycles and joins on reference storage. Record peak charged memory, anonymous RSS
 file counts, throughput and cancellation/cleanup time. Keep correctness gates deterministic; timings are reported,
 not silently turned into acceptance thresholds. Any numeric change is reviewed with those results and updates
 these public defaults. Never claim a measured crossover point or fit to a particular kit workload before that run.
+
+**Effective memory limit.** On Linux, map `/proc/self/cgroup` through `/proc/self/mountinfo` and inspect
+`memory.max` and `memory.current` at the current cgroup v2 and every visible ancestor, not just host RAM. Include
+finite address-space limits and host available memory. If ancestry/limits cannot be established, require a
+supervisor-supplied effective limit and usage probe or refuse `MemoryLimitUnavailable`; never silently treat an
+unknown pod limit as unlimited. Other platforms need an equivalent probe or explicit supervised bounds. See the
+[kernel cgroup-v2 contract](https://docs.kernel.org/admin-guide/cgroup-v2.html).
+
+At executor startup, let L be the smallest effective hard limit, H the minimum currently available headroom
+across those constraints, and R = max(64 MiB, L/8) reserved for baseline/unmanaged growth. Set managed pool
+M = min(1 GiB, floor((H - R)/2)) and default grant G = min(256 MiB, floor(M/4)), rounded down to 4 KiB.
+Require M >= 64 MiB and G >= 16 MiB, plus each operator's minimum working buffers, or refuse admission before
+reading data. The fractions/minima are provisional engineering choices, not measured safe-RSS thresholds.
+Before each grant/reservation, recheck ancestor usage against outstanding granted-but-not-resident bytes and
+R; refuse `MemoryAdmissionUnavailable` if it cannot fit. Explicit larger overrides must pass the same check.
+A smaller pod therefore gets smaller grants and earlier spill, or an early refusal, not a fixed 1 GiB promise.
+Limit decreases stop new admissions and request release/spill of eligible state; unrelated processes or abrupt
+limit reductions can still cause an OS OOM before userspace reacts. The managed contract is not an OOM guarantee.
+
+**Partitions and threads.** Reuse `tessera_core::threads::budget()` in `tessera-core/src/threads.rs` as T, including
+its `TESSERA_MAX_THREADS` parsing/caching/clamping contract. The query executor shares T CPU-work permits across
+DataFusion partitions, scan decoding and merge tasks; it never creates T merge workers per partition. Choose
+P <= min(T, ADR-0062's partition cap, scan units) such that minimum partition/merge reservations fit G. After
+reserving shared query and merge/I/O workspace, partitions divide the remaining grant; the sum of their grants,
+shared state and **all** per-worker cursor/verification/decode buffers must be <= G. Fan-in <=16 and concurrent
+merges are also limited by that reserved workspace. Reduce P/fan-in before execution if needed; if even one
+partition and a two-way merge cannot fit, refuse the configuration. No thread receives another full G.
+
+The scheduler releases CPU permits before waiting on source I/O, channels or another task, and grants minimum
+merge-progress buffers before starting work. Queued tasks own no speculative buffers. ADR-0062's producer,
+fill/I/O and control threads are counted separately in metrics; their CPU work must obey the shared permits.
+This bounds runnable query work by T, not all OS threads in the embedding process. S2/S13 must wire both the
+scan backend and DataFusion into this budget; setting DataFusion's target partition count alone is insufficient.
 
 Reservation occurs **before** managed allocation, including hash maps, keys, Arrow backing buffers retained by
 this query, sort buffers, frontier/visited state, score statistics, proof indexes and I/O buffers. Retaining a
@@ -64,7 +97,8 @@ rather than overcommitting it. Four full query grants leave no source-cache rese
 that cannot yet release bytes remain charged until their last task/reader actually stops (#910).
 
 The grant includes separately reserved I/O/merge workspace computed from frame size, admitted fan-in and actual
-batch allocations. New state production stops before consuming that reserve. At the trigger, flush sorted runs
+batch allocations. The state trigger is min(75% of G, G minus required workspace): it moves earlier when
+verification/decryption/merge reserves exceed 25%. New state never borrows that progress reserve. Flush sorted runs
 and release resident state, then resume. If an allocation cannot fit, spill eligible state first. If even one
 required indivisible row/value, decoder buffer or non-spillable third-party allocation cannot fit, return a typed
 `UnspillableAllocation` error naming the operator and required reservation. This is not a fallback for an
@@ -81,17 +115,28 @@ any unsupported operator that needs spill is refused with its name instead of us
 
 ## D2 — One explicit spill location, with ownership and disk quotas
 
-Default root: `$XDG_CACHE_HOME/tessera/spill`, or `$HOME/.cache/tessera/spill` when XDG_CACHE_HOME is unset.
-An explicit `spill_root` overrides it. Resolve and validate that root once; no fallback to cwd, a repository
-`tmp/`, `/tmp`, an in-memory filesystem or another volume if it is absent/unwritable. Create a private root with
-mode 0700 when permitted; otherwise admission returns `SpillUnavailable` before reading data. An executor with
-neither HOME nor XDG_CACHE_HOME must configure a root. Read-only repositories work because the spill root is
-outside them; an environment with no writable spill backend cannot execute this default contract.
+An explicit `spill_root` is validated exactly and never redirected. Without one, apply this **declared selection
+policy** before reading data: try `$XDG_CACHE_HOME/tessera/spill` (or `$HOME/.cache/tessera/spill`), then
+`$SLURM_TMPDIR/tessera-spill-<uid>`, `$TMPDIR/tessera-spill-<uid>`, then `/var/tmp/tessera-spill-<uid>`.
+Unset candidates are skipped. Validate the nearest existing parent before creation and revalidate the opened
+root descriptor afterwards. On Linux use `fstatfs` plus the mount ID/type from mountinfo; NFS (`NFS_SUPER_MAGIC`,
+including NFSv4), other network filesystems, tmpfs/ramfs and unknown/unverified backing stores are ineligible.
+The first backend allowlist is local ext4/XFS/Btrfs with coherent locks; other filesystems/platforms need a
+verified backend. Overlay mounts require verifying their backing filesystem, not trusting the overlay name.
+Filesystem type detection follows [fstatfs(2)](https://man7.org/linux/man-pages/man2/statfs.2.html).
+
+Select the first eligible writable disk-backed private root. Record the selected path and rejected-candidate
+reasons in the plan/EXPLAIN and startup diagnostics; this is explicit environment selection, not an I/O-error
+retry. An NFS home can therefore use scheduler-provided local scratch without caller flags. Never switch an
+active job to another volume after quota, integrity or I/O failure. Create with mode 0700 or return
+`SpillUnavailable` if no candidate qualifies. Read-only repositories work because roots are outside them;
+a machine with no writable verified spill backend refuses this contract at admission.
 
 One randomly named job directory per statement has mode 0700 and a stable `job.lock`; data files have mode 0600.
 Use descriptor-relative opens with no-follow/exclusive creation inside it, refuse nonregular files, and never
-include keys, column values or source paths in filenames. A cut/config digest, schema, owner and format version
-are recorded in job metadata. Local lock coherence is required, as for ADR-0069. Sharing a spill root over an
+include keys, column values or source paths in filenames. Public job metadata contains only random job/run IDs,
+owner, format/encryption mode and quota lengths. Cut/config/schema context is protected as D2a requires. Local lock
+coherence is required, as for ADR-0069. Sharing a spill root over an
 unsupported network filesystem is refused; it does not inherit repository fencing from #288.
 
 The root's stable manager lock serializes directory creation, live disk reservations and orphan discovery across
@@ -100,15 +145,25 @@ Creation holds the manager lock until the job directory, job lock and recognizab
 cleanup holds it while classifying an interrupted initialization, so it cannot race a live unregistered job.
 Directory ownership, reserved job-name grammar, expected file grammar and no-follow traversal are checked before
 removal; unknown/foreign/symlinked entries cause a cleanup report, never recursive deletion outside owned jobs.
-Never acquire spill-manager locks while holding repository locks. Query spill writes/cleanup hold no repository
-writer lock. ADR-0070 prepares reservations and immutable run handles before publication; required source reads
-inside its writer section use already reserved buffers/handles and no manager calls or new spill writes. Their
-I/O latency remains a declared commit cost, not hidden asynchronous work.
+**Lock order.** A statement retains its repository shared `gc.lock` lease throughout execution and **may** take
+the spill-manager lock underneath it. Never acquire a repository lock (coordinator fence, writer lock or GC
+lease) while holding the spill-manager lock. Never acquire the manager while holding the repository writer
+lock. ADR-0070 prepares reservations/runs before its writer section and reads only already reserved handles
+inside it. Release manager critical sections before any repository operation or source cleanup that needs one.
+
+The blocking order for query work is shared GC lease -> spill manager; commit preparation uses the same order
+and releases manager before writer acquisition. GC holds writer and only **tries** exclusive GC, never waiting
+on a shared holder; it never takes the spill manager. Thus a reader waiting on manager cannot be waiting on a
+writer that waits on that reader, and a manager holder has no edge back to a repository lock. A live job's
+job-lock can precede manager for quota updates, but cleanup under manager only tries job-lock nonblockingly;
+creation takes a new, unique job-lock without waiting. This closes that cycle too. I/O latency remains a cost,
+not hidden asynchronous work or a claimed timeout bound.
 
 Reserve bytes before writes, including unfinished runs, proof/index metadata, merged outputs **and their still
 live inputs**, as well as unlinked files still open by tasks. A merge may temporarily need both input and output
 space; 8 GiB is not an 8 GiB input-size promise. A file remains counted until all fds/mappings close. Root-wide
-reservations are updated under the manager lock; on crash, reconstruct live reservations from recognizable job
+reservations are updated under the manager lock, released before payload writes/encryption; on crash, reconstruct
+live reservations from recognizable job
 metadata and allocated file lengths before admitting more disk use. Live writers reserve/extend lengths under
 that lock before writing, so reconstruction cannot undercount an in-flight extension. Invalid live reservation
 metadata stops new admissions with `SpillQuotaStateInvalid`; it is never treated as zero bytes. Reservations are
@@ -122,11 +177,53 @@ progress step; reject a caller override that cannot reserve it. Do not recursive
 until it happens to fit. The default executor pool bounds one executor, not all independent processes on a host;
 the root disk quota is shared, while host-wide memory scheduling remains the embedding application's responsibility.
 
-Spill files contain query values in plaintext under same-user filesystem permissions. BLAKE3 provides integrity,
-not encryption. Where the source's confidentiality policy requires encrypted temporary storage, admission must
-require a configured encrypted volume/backend or refuse; it cannot silently write decrypted values to this root.
-No new cryptographic key lifecycle or secure-erasure guarantee is implied. This cost is documented with query
-configuration, not buried in a scanner implementation.
+### D2a — Schema-bound confidentiality and backup exposure
+
+Pin classification to [ADR-0040 §1](0040-data-protection-and-confidentiality.md)'s `FieldSpec.sensitivity` and
+the admitted table/column sensitivity declarations. The policy is part of query configuration, not an unnamed
+external PHI gate. Propagate the maximum tier of **all** fields used, including predicates, joins, keys, order,
+graph edges and aggregates, into derived state. A count or score can disclose a sensitive selection too. There
+is no implicit downgrade by projection/aggregation. An unclassified source, no matching FieldSpec/column contract
+or a UDF with unknown classification flow is `unknown`. Resolved registered schema tiers, including their
+specified defaults, remain binding; an explicit Unknown source cannot be downgraded by an absent-field default.
+
+| Effective tier for the job | Spill policy |
+|---|---|
+| `public` | Plaintext permitted under private-directory/file permissions |
+| `coded` | Plaintext permitted; ADR-0040's vocabulary classification must actually be declared |
+| `sensitive` | All job values and logical schema/context metadata encrypted with a fresh in-memory job key |
+| `identifying` | Same mandatory encryption; plaintext is never permitted, even for individual runs |
+| `unknown` / unresolved | Refuse `SpillSensitivityUnknown` at admission until classification is supplied |
+
+If any dependency is sensitive/identifying, encrypt the entire job from its first run, including derived
+keys/statistics and logical headers or value-bearing indexes. Do not write a public run first and upgrade later. Unknown
+taint refuses before execution even if the query might fit in memory. Operators/UDFs lacking a proved tier
+propagation contract refuse; de-identification must produce explicitly classified input, not a spill override.
+
+Use an audited XChaCha20-Poly1305 AEAD implementation, separate from product age envelopes. Generate one 256-bit
+job key and a random 128-bit nonce prefix from the OS CSPRNG; each encrypted chunk uses that prefix plus a unique
+checked 64-bit counter, shared across **all encrypted** run/header/metadata chunks of that job. No nonce/key reuse;
+counter overflow or RNG failure fails the job. Associated data binds format, random job/run IDs, chunk kind,
+ordinal and length. Persist only ciphertext, nonces/tags and non-sensitive routing/length/proof metadata. The canonical
+logical header (cut/config/schema binding) is encrypted too. Only ordinal/offset/length information and hashes
+of ciphertext may remain in a public proof index/footer; any index containing values or field names is an
+encrypted data chunk. Public proofs expose no hash of identifying plaintext. See the
+[AEAD
+construction](https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction).
+
+The key lives only in an accounted, locked, non-dumpable memory allocation; disable core dumps for the encrypted
+executor, avoid key copies/fork/exec inheritance, and zeroize it after all workers stop on completion, error or
+cancellation. Failure to lock/protect key memory returns `EncryptedSpillUnavailable`, never plaintext fallback.
+The key is never written to job metadata, logs, checkpoints, backups or a recovery key store. Process exit loses
+it; crash cleanup does not decrypt or resume orphan runs. Privileged host memory snapshots/hibernation and
+plaintext application/scan memory are outside this spill-at-rest guarantee and need host-level protection.
+
+The default home-cache root **may be included in backups**; neither 0700/0600 nor deletion removes backup copies.
+Public/coded plaintext can survive there after job cleanup. Protected-job backups contain ciphertext plus sizes,
+file counts, nonces and timing evidence; the in-memory-only key is not backed up by this protocol. Do not claim
+secure erasure or hide this metadata exposure. Local scratch selection is not proof of backup exclusion either.
+A policy forbidding even those metadata disclosures refuses this backend. S4 owns AEAD/key handling and S15 tests
+backup copies and refusal paths; adding a direct crypto dependency also requires ADR-0057's feature-snapshot gate.
 
 ## D3 — BLAKE3-verified immutable runs
 
@@ -139,9 +236,14 @@ fits the grant. A truly indivisible value larger than the grant follows D1's err
 before a run is published.
 
 For each frame, compute a domain-separated BLAKE3 leaf over header commitment, frame ordinal, encoded length
-and exact payload bytes. Build a Merkle tree of leaves and store its proof index in the run. Finalize an
+and exact stored bytes (ciphertext plus AEAD tag for encrypted jobs). Bind the encrypted logical header through
+its ciphertext commitment; only minimal random IDs, lengths and nonces are public. The 1 MiB cap applies to
+plaintext/IPC chunks; AEAD tags, framing and proofs have separately reserved memory/disk overhead. Build a Merkle
+tree of leaves
+and store its proof index in the run. Finalize an
 in-memory `RunDescriptor` binding header commitment, tree root, frame count, exact file length and index/footer
-layout. Its root and bounded descriptor are retained in trusted managed memory; checksums stored only beside
+layout, including header/footer commitments. Its root and bounded descriptor are retained in trusted managed
+memory; checksums stored only beside
 the payload would let a swapped file certify itself. At most the file-count quota of descriptors is resident;
 large per-frame indexes stay on disk and are authenticated against those roots. Build tree levels on disk with
 a bounded streaming hash stack; tree construction cannot allocate one in-memory entry per frame.
@@ -151,10 +253,15 @@ closes. It is immutable thereafter. Fsync is not required for query-local scratc
 resumes, the query. Failure to complete a run discards it and fails the query; no partially written run becomes
 input. For an orderly read:
 
-1. Check file length, header, index layout and footer against the in-memory descriptor before opening its cursor.
-   Reject truncation, unexpected trailing bytes, wrong schema, cut, operator, ordinal or encoding version.
+1. Check file length and public envelope/index/footer layout against the retained descriptor before opening
+   its cursor. Verify the stored logical header against its retained BLAKE3 commitment; for an encrypted header,
+   authenticate/decrypt it before comparing schema, cut and operator. Footer/routing fields are checked against
+   descriptor commitments; public proof paths contain only ciphertext hashes/offsets. Reject truncation,
+   trailing bytes or a wrong context/ordinal/version. A value-bearing index is verified as a data chunk below.
 2. Read one frame and its proof into reserved buffers. Verify the BLAKE3 leaf and Merkle path against the retained
-   descriptor **before** Arrow decoding or returning any row from it. Use the same verified bytes for decoding,
+   descriptor **before** decryption/Arrow decoding or returning any row. For encrypted chunks, verify AEAD
+   authentication next, then pass the same verified/decrypted buffers to the decoder. Authentication mismatch
+   fails the query exactly like a BLAKE3 mismatch. Use those buffers for decoding,
    avoiding a verify-then-reread window. Validate Arrow IPC lengths/types as well; a digest is not a parser check.
 3. Release the verified buffer only after decoded batches no longer reference it. Count both when decoding copies.
    A corrupt proof/index is a query failure, never a reason to skip a frame or trust it without verification.
@@ -195,6 +302,35 @@ including global text statistics. Score ties, NULL/NaN handling and redirects us
 may change physical output order only where SQL declares no order; declared ranking and `neighbours` order stay
 identical. Result determinism is required; temporary filenames, run bytes and metrics need not be deterministic.
 
+### D4a — Exact float aggregate state, independent of partitions
+
+Replace the supported SQL float `SUM`/`AVG` accumulators in **both** memory and spill paths with a signed exact
+superaccumulator. Interpret every finite binary64 value as an integer multiple of 2^-1074, add those integers
+without intermediate rounding, and keep a checked u64 non-NULL count. A fixed 2176-bit signed state (34 u64
+limbs) covers the sum of at most u64::MAX finite binary64 inputs: each magnitude is <2^2098 units, so their
+sum is <2^2162 units. Smaller IEEE types promote exactly into that state. Exceeding the count limit is a typed
+error, never wrapping. Spill/exchange stores canonical **unrounded** limbs/count/flags, and merges by exact
+integer addition plus flag union. It never stores rounded partial floating sums or averages. See
+[Neal's exact-summation construction](https://arxiv.org/abs/1505.05571).
+
+At finalization, SUM rounds the exact sum once to the planner-resolved Float32/Float64 result type, ties to even;
+AVG rounds the exact rational sum/count once, rather than averaging partition averages. NULLs do not count;
+empty/all-NULL input returns NULL. Any NaN, or both signs of infinity, yields a canonical quiet NaN; one sign
+of infinity yields that infinity. Exact zero yields +0, including all -0 input. Finite result overflow rounds
+to the corresponding infinity. These are declared provider semantics, applied equally without spill. Integer
+SUM uses the exact state too, with a single final result-range check rather than order-dependent partial
+overflow. FILTER/DISTINCT are applied with the same SQL equality/null semantics before updating that state.
+
+S13 installs the query contract through the session-registration helper and validates final physical plans,
+including grouped and window variants. All supported Tessera SQL entry points use that gate; registration into
+an external DataFusion session without the contract is refused before scanning, rather than silently promising
+host-native aggregates are deterministic. S13 replaces/rejects native aggregate plans accordingly:
+no default float SUM/AVG partial reducer is allowed to escape through a different physical plan. Other floating
+aggregates/UDAFs need an explicitly deterministic adapter or refuse at admission in every budget mode. The
+2176-bit state, counts, flags and merge buffers are charged and inherit input sensitivity. This adds CPU/state
+cost per group; no performance number is claimed. Conformance uses `[1e16, 1, -1e16]` (SUM 1, AVG rounded 1/3),
+NULLs, subnormals, +/-infinity, NaN, signed zero and overflow, across no-spill/forced-spill and 1/2/8 partitions.
+
 DataFusion's own unverified spill path cannot remain an escape hatch for supported operators. The adapter must
 supply a verified spill consumer/store or implement those operators through the shared primitives, and route
 reservations to the same pool. If a third-party operator cannot obey that contract, its unsupported spill need
@@ -228,7 +364,11 @@ Spill adds encode/decode, BLAKE3/Merkle proof work, disk I/O and merge passes; s
 output of a merge. Cleanup can fail, disks can fill, large indivisible values can exceed a grant, and long source
 leases can retain journal data outside the spill quota. Disk quotas do not include canonical repository bytes;
 Issue #910 source-retention metrics remain separate. Default spills make ordinary operator growth executable, not an
-unlimited-memory/disk promise. No spill performance numbers have been measured for this proposal.
+unlimited-memory/disk promise. No spill performance numbers have been measured for this proposal. The root manager
+serializes reservation
+extensions across processes even though payload I/O is outside the lock. S16 must measure acquisition count,
+wait/hold time, throughput and bytes per reservation at 1/2/4 competing processes and several frame/write sizes,
+separately from crypto/hash/merge time. Do not describe that path as contention-free or claim a measured cost.
 
 | Alternative | Decision and reason |
 |---|---|
@@ -239,7 +379,7 @@ unlimited-memory/disk promise. No spill performance numbers have been measured f
 | Checksums only inside each mutable spill file | Rejected; a swapped file can self-certify without a live root |
 | Hash whole run, reread unchecked bytes | Rejected; a second read can differ after verification |
 | Trust same-user scratch without hashing | Rejected; storage corruption still changes answers |
-| Spill beside repository objects or into implicit `/tmp` | Rejected; read-only failure, namespace and quota surprises |
+| Unchecked repository tmp / network home / tmpfs spill | Rejected; unsafe ownership, locks or RAM pressure |
 | Retain/replay scratch after crash | Rejected; adds a durable query-resume protocol that was not requested |
 | Evict live jobs by age | Rejected; slow readers still own bytes and locks |
 | Approximate rank or partial graph under pressure | Rejected; changes ADR-0069's declared result |
@@ -253,7 +393,13 @@ post-change pass with actual exit codes; no runtime implementation is included i
 |---|---|
 | Forced spill equivalence | Small and large grants match full replay oracle for overwrites, deletes and redirects |
 | Hybrid modes | Each relational/graph/vector pattern matches oracle with and without forced multiple merge passes |
-| Stable numeric result | Ties, score boundaries and corpus stats agree across budgets, run boundaries and partitions |
+| Stable numeric result | Ties, scores and corpus stats agree across budgets/run boundaries/partitions |
+| Plain float aggregates | SUM/AVG exact oracle, memory/spill, 1/2/8 partitions; special values and cancellation |
+| Spill lock order | Shared GC -> manager allowed; no manager -> repository edges; writer/gc overlap completes |
+| Sensitivity/backup | public/coded clear, protected tiers AEAD, unknown refuses; backup has no PHI/key plaintext |
+| Memory limits | Small/nested cgroups reduce grants or refuse before data; unresolved limits never use host RAM |
+| Thread/partition split | Sum reservations <=G and runnable CPU permits <=T at TESSERA_MAX_THREADS=1/2/8 |
+| HPC root selection | NFS home selects validated local scheduler/tmp scratch; explicit NFS and tmpfs refuse |
 | Accounting | High-water managed reservations stay within grant; shared Arrow slices charge retained buffers |
 | Progress on skew | One dominant key and giant frontier use external merge, never recursive partition retries |
 | Quotas | Merge peaks, unfinished output and open-unlinked files count; ENOSPC yields error, never truncated result |
@@ -275,10 +421,10 @@ The provider enables spill only after the operators it supports have conformance
 
 | Step | Change | Depends on | Line cap |
 |---|---|---|---|
-| S1 | Default configuration, grants, validation and metrics schema | ADR-0062 scan budgets | 300 |
-| S2 | Reservation pool, Arrow-retention accounting and reserved merge workspace | S1 | 400 |
-| S3 | Private roots/job locks, cross-process disk/file quota reservations | S2 | 400 |
-| S4 | Header/frame codec and BLAKE3 Merkle descriptor/proof verification | S2–S3 | 400 |
+| S1 | Cgroup-aware defaults, admission probes and metrics schema | ADR-0062 scan budgets | 400 |
+| S2 | Shared thread/partition grants, Arrow accounting and merge reserves | S1 | 400 |
+| S3 | Local-root selection, lock order and cross-process quota reservations | S2 | 400 |
+| S4 | Tier/AEAD key contract, frames and anchored BLAKE3 proofs | S2–S3 | 400 |
 | S5 | Bounded verified run writer/reader, publication and corruption tests | S4 | 400 |
 | S6 | External sort runs and bounded merge primitive | S5 | 400 |
 | S7 | Completion/cancellation/orphan cleanup and creation-crash tests | S3, S5–S6 | 400 |
@@ -287,10 +433,10 @@ The provider enables spill only after the operators it supports have conformance
 | S10 | Exact ranking spill adapter and deterministic score ordering | S8; #769 | 350 |
 | S11 | BM25 external statistics and fixed reduction-order tests | S8; #775 | 400 |
 | S12 | Committed-source/catalog metadata eviction to same-cut durable ranges | S6–S7; ADR-0070 P8–P9 | 350 |
-| S13 | Supported DataFusion sort/join/aggregate spill integration and errors | S6–S8; ADR-0069 step 10 | 400 |
+| S13 | DataFusion verified spill and exact SUM/AVG accumulators | S6–S8; ADR-0069 step 10 | 400 |
 | S14 | Forced-spill hybrid/replay oracle and budget/run-boundary matrix | S9–S13 | 400 |
 | S15 | Multi-process quota, cancellation, crash and read-only conformance | S7, S14 | 400 |
-| S16 | Reference-corpus measurements and reviewed initial default selection | S15 | 350 |
+| S16 | Reference defaults plus manager/AEAD/aggregate contention measurements | S15 | 350 |
 | S17 | Public configuration, integrity/cleanup limits and ADR-0062 pointers | S15–S16 | 200 |
 
 S1–S4 provide reusable resource/format types, not permission for ADR-0070 to publish partially written spill runs;

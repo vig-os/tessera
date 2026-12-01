@@ -58,8 +58,9 @@ first**, then attempts a **nonblocking** exclusive `gc.lock`. If a reader holds 
 writer lock immediately and returns `GcBusy` before marking or sweeping. On success it holds both locks through
 marking and sweeping. No path may wait for `gc.lock` while holding the writer lock, upgrade a shared lease, or
 retry automatically. Readers take only a shared lease, so there is no wait cycle. Ordinary commits, ref advances
-and pins do not take the GC lease; ADR-0070 adds their outer coordinator fence. They proceed while readers hold
-shared leases. A reader's lease
+and pins do not require the exclusive GC lease; ADR-0070 adds their outer coordinator fence. Commit preparation
+and recovery hold shared leases too. New preparation returns `CommitPreparationBusy` while gc has the exclusive
+lease or a drain intent; existing prepared work drains as ADR-0070 specifies. A reader's lease
 therefore preserves every object it resolves even if its lineage is forgotten or compacted.
 The lease protects the whole repository's objects, not only the selected roots; member closure remains checked.
 Fragment and memory handles separately retain bytes outside the repository through flush/seal (#910).
@@ -68,7 +69,8 @@ Admission uses nonblocking shared lease acquisition; a conflicting collector ret
 any ref is resolved. Reclamation's exclusive attempt is also nonblocking; waiting for the writer lock does not
 hold `gc.lock`, so queries continue during a long commit ahead of gc. Once gc holds both locks, new statements
 return `SnapshotBusy` instead of queuing behind its sweep. There is no sweep-duration bound. A long-running
-reader can indefinitely defer all reclamation; operator-triggered gc must report this cost. There are no
+reader can indefinitely defer reclamation. ADR-0070's drain intent blocks new shared-lease holders, including
+commit preparations; a stalled existing holder can still delay gc without bound and is reported explicitly. There are no
 automatic retries or expiry guesses. The OS releases the lease when the last descriptor closes, including
 after a crash; use close-on-exec, do not pass handles to child processes, and account for inherited descriptors
 after fork.
@@ -87,12 +89,12 @@ filesystems without coherent local advisory locking. Unsupported locking refuses
 silently downgrades protection. Object-store reader coordination needs a separately accepted protocol under
 issue #288 before concurrent reclamation there is supported.
 
-Missing or wrong-kind members, failed verification, or an unavailable requested watermark refuse the statement,
+Missing or wrong-kind members, failed verification, or an unavailable complete global cut refuse the statement,
 never a smaller result. Leases preserve storage lifetime, not a global transaction cut or new integrity promise.
 
-For an open writer, acquiring an entry must atomically capture its published sealed version and its committed
-suffix through W. Flush publication cannot create a gap or duplicate coverage: commits represented by a sealed
-delta are excluded from the suffix by their writer commit positions. The handle preserves this mapping for its
+For an open source, the global token selects its sealed representation and committed suffix at domain cut C.
+Flush publication cannot create a gap or duplicate coverage: the token's folded-through domain commit sequences
+exclude exactly the operations already represented in sealed deltas. The handle preserves this mapping for its
 lifetime; a later flush can publish another `current` without changing it. This is a #905/#910 integration
 requirement, not permission to infer order from timestamps or read a mutable stage directory.
 
@@ -136,7 +138,7 @@ crate boundary. Source adapters supply immutable Arrow batches, declared source 
 All paths use the same resolver, including scans and #903 key reads. #780 supplies the declared key; a key join
 or key `IN` list uses #903's encoded lookup rather than a filtered full scan when that path is available.
 
-Precedence is: base, sealed deltas in the validated collection member order, committed suffix in writer commit
+Precedence is: base, sealed deltas in the validated collection member order, committed suffix in domain commit
 order through cut-certified W, Tessera's admitted unflushed committed view, then the caller's private extra delta.
 Collection order, not a writer-local `seq` or wall clock, orders reusable sealed deltas across lineages (#781's
 fork comment). Within each source use #781's declared conflict order; refuse unresolved duplicate operations.
@@ -388,7 +390,7 @@ No step bypasses prerequisite #666–#668, #780, #781, or ADR-0067's required re
 | 2 | Shared snapshot lease, descriptor lifetime, crash and multi-process tests | 1 | 350 |
 | 3 | Writer lock first, nonblocking GC lease, busy errors and concurrency tests | 2 | 350 |
 | 4 | Statement context, complete read set and global token admission | 2–3; ADR-0070 P8 | 350 |
-| 5 | Tessera-owned writer-memory and fragment adapters with certified coverage | 4; ADR-0070 P9; #910 | 400 |
+| 5 | Register P9 source adapter in the provider; validate and propagate token coverage | 4; ADR-0070 P9 | 350 |
 | 6 | Schema/envelope, nested-cohort refusal and logical-table scope tests | 4; #780, #781 | 350 |
 | 7 | Shared precedence and newest-operation resolver plus replay oracle | 5–6 | 400 |
 | 8 | Base anti-join, projection/limit behavior, overwritten/deleted regression | 7 | 350 |

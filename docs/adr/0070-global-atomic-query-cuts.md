@@ -26,7 +26,10 @@ keys they read if their writes depend on them; unrepresented predicates receive 
 ## D1 — One authority and one durable publication order
 
 A local coordinator holds an exclusive OS `flock` on a stable `coordinator.lock` for its entire incarnation.
-It also takes ADR-0067's existing exclusive writer lock for each publication, checkpoint, pin change or gc call.
+Fence acquisition is nonblocking: a live coordinator or frozen reader returns `CoordinatorBusy`; a starting
+writer never queues on `flock` or relies on its fairness. A client discovering a live endpoint connects to it
+instead of starting a second publisher. The service also takes ADR-0067's existing exclusive writer lock for each
+publication, checkpoint, pin change or gc call.
 A second coordinator cannot start while that fence is held. No PID, timeout or lease-renewal guess can steal it.
 The service owns Tessera's durable reader and its immutable committed-memory views (#905, ADR-0069).
 
@@ -40,6 +43,21 @@ fence file is never
 replaced/unlinked during repository use. Admission resolves all source locations through that one authority;
 a matching UUID from a copied directory is not sufficient to combine two coordinators. A copy is a frozen
 export, not a second writable publisher; importing into a fresh repository creates a new domain.
+
+**Rendezvous.** Layout 4 records a stable repository UUID, `coordinator.lock`, `gc.intent` and an atomically
+published `endpoint` descriptor containing UUID, UID/PID, incarnation nonce and Unix socket address. Use
+`$XDG_RUNTIME_DIR/tessera/<short-repo-id>-<incarnation>.sock` in a validated private per-UID directory;
+if XDG_RUNTIME_DIR is unset, try the private `/run/user/<uid>/tessera` directory, otherwise require `runtime_dir`.
+An overlong address or unsafe/missing runtime parent refuses startup; use a shorter configured runtime path.
+The endpoint descriptor is not authority by itself. Clients first probe the stable fence with a nonblocking
+shared acquisition: success means no live exclusive publisher, so release it and reject that live endpoint.
+If the fence is exclusively held, handshake checks peer credentials and UUID/incarnation against the descriptor,
+then rereads the descriptor and rejects a change. The server serves only while owning the exclusive fence and
+closes its listener before releasing it. A connection failure/mismatch is `CutUnavailable`, not a reason to
+start an unfenced publisher. Only a process that acquired the exclusive fence may replace a stale descriptor;
+it validates ownership and uses a new incarnation-specific socket, never deletes a live peer's endpoint.
+PID reuse alone proves nothing. Frozen mode ignores stale socket metadata and verifies its shared fence and
+clean export descriptor. A writer starting against frozen readers refuses `CoordinatorBusy`, never waits.
 
 The commit authority is **one #905 journal for the domain**, not one independent commit point per collection.
 A transaction has one ID and one record containing all its collection operations, declared key/schema identities,
@@ -104,12 +122,22 @@ Under the coordinator fence and repository writer lock:
 3. Append one complete framed transaction to the domain journal, then sync the journal. This is the **commit
    point**. Publication does not add a durable mutable-head write per row commit. Object preparations are not a
    second commit point. The record includes expected/updated lineage states and all changed rows/receipt.
-   On append/sync error, fence further publication and require recovery; a partial tail must never become an
-   interior record followed by another transaction.
+   Any append or sync error returns **`CommitOutcomeUnknown { client_id, request_number, phase }`**, never an
+   ordinary rejected/failed transaction. Best-effort delivery can itself fail; disconnect with an unacknowledged
+   request has the same unknown status. Stop admissions/publications and **exit the coordinator OS process**;
+   no in-process restart or second fsync is permitted. Embedded domain mode must use an isolated coordinator
+   process, or make the host's fatal-exit contract explicit. A partial tail must never gain later transactions.
+   The client retains its stable request ID, payload digest and pending operation until resolution; cross-process
+   resume requires caller-supplied recoverable IDs (for example from an existing Tessera workspace/receipt).
+   This adds no second durable row outbox or per-commit client fsync. Lost pending identity is a refusal to
+   automatically reissue, not permission to invent a new ID. The client cannot advance request 7 to request 8
+   for the same operation while 7 is unresolved. After fresh recovery it must look up 7: committed
+   means do not repeat; definitively not committed permits the same ID/payload to be submitted once; unavailable
+   or expired remains unresolved for reissue purposes. The library enforces this one-outstanding-request state.
 4. Finish the prepared immutable post-transaction catalog and memory-source descriptors without new workspace
    reservations or spill writes; atomically swap the
    coordinator's published catalog pointer. Only a synced record can enter it. An allocation failure here leaves
-   a committed transaction; fence further admissions/publications until replay rebuilds the catalog. Do not
+   a committed transaction; return outcome-unknown and exit the incarnation for fresh recovery as above. Do not
    acknowledge a different outcome or let later transactions overtake it.
 5. Acknowledge the transaction ID and C to the caller. A lost connection can leave its outcome unknown to that
    caller; lookup of its recorded ID settles it. A complete durable but unacknowledged transaction may exist
@@ -178,8 +206,20 @@ Only a genuinely partial final frame can be excluded when closing that prefix; c
 
 Journal segments are append-only; readers see only the verified byte ranges in their token. On restart rotate
 to a new segment and record the valid length of the old one; do not truncate or overwrite bytes a live old-cut
-reader may hold. The recovery prefix must be synced before the recovered catalog can be admitted/acknowledged.
-A crash during recovery repeats the same validation; no earlier pointer alone asserts recovery completed.
+reader may hold. For every unclean start, **re-copy** the verified candidate prefix, including the uncertain active
+segment,
+into fresh physical files/inodes; write all bytes, verify their commitments, sync the new files and containing
+directories, then publish/sync a new inventory mapping the same logical segment IDs to those physical generations.
+Only then may the recovered catalog be admitted or an unknown outcome resolved. Do not re-sync/reopen the suspect
+inode and treat a later successful fsync as proof: Linux can have cleared dirty-page state after EIO. See the
+primary study [Can Applications Recover from fsync
+Failures?](https://research.cs.wisc.edu/adsl/Publications/atc20-cuttlefs.pdf).
+Old files remain untouched for old readers until gc can reclaim them. Recovery sync failure exits that new
+incarnation too; it does not loop until success. Unverifiable required bytes, acknowledged-prefix damage or
+ambiguous corruption require a verified independent copy/operator repair and refuse admission; fresh copying
+cannot recover lost data. A surviving complete valid request 7 is committed after this durable republication;
+a genuinely partial final 7 is absent. A crash during recovery repeats validation and fresh-file construction,
+never trusts an earlier pointer or a second sync on suspect data as proof of completion.
 
 Checkpoint construction likewise prepares external work under a shared GC lease outside the writer lock,
 then revalidates its covered head and publishes using prepared resources under the writer lock.
@@ -209,13 +249,44 @@ snapshot handle retains its mapping through flush; dropping the memory cache can
 **same cut's verified durable bytes**, not a newer source. Fragment handles follow #910's existing ownership and
 reader-principal accounting: expiry stops new allocations/handles, but bytes stay charged until actually released.
 
-GC takes the writer lock first and **tries** exclusive `gc.lock`; on conflict it releases the writer lock and
-returns `GcBusy`. It never waits for a reader while holding the writer lock. Under both locks it marks user pins,
-the current authoritative map, checkpoint/journal source ranges, pending publication dependencies and ordinary
-version/member reachability. Journal/old-checkpoint deletion also requires that exclusive lease. No flush,
-checkpoint or log rotation may remove old snapshot bytes through an unguarded cleanup path. The one shared
-repository lease consequently protects both sealed objects and cut-owned journal segments. Long readers can
-retain the entire superseded journal; #906 must report, not silently override, this retention cost.
+**GC fairness and trimming.** Layout 4's `gc.intent` is an atomic control record (`idle` or a draining request
+ID/incarnation), readable without writes. Only the fenced coordinator publishes/cancels it, serialized through
+its control actor; this admission-control metadata does not mutate objects or lineage CAS. A gc request first
+publishes a drain intent. Every cooperative shared-lease acquisition reads intent before taking `gc.lock` and
+checks it again immediately afterwards; if draining, release it and return `SnapshotBusy` (query) or
+`CommitPreparationBusy` (write preparation), before reading sources or appending. The RPC gate also rejects new
+admissions/preparations while draining. New pin/ref-only mutations also return `MaintenanceBusy`; they cannot
+keep overtaking reclamation through the writer lock. The coordinator prioritizes drain completion after the
+finite preexisting work, rather than relying on flock fairness. Preexisting holders may finish and release leases.
+A continuous
+stream of new short statements or writes therefore cannot keep joining the drain indefinitely.
+
+GC still takes the writer lock first and **tries** exclusive `gc.lock`; on conflict it releases the writer lock
+and returns `GcBusy { drain_request }`, preserving the drain intent. There is no wait for a reader under the
+writer lock and no timer/retry loop. Lease-release notifications can make the request ready; an explicit
+completion call performs the same guarded attempt. Explicit cancellation restores idle without deleting data.
+The coordinator reports pending holders and retained bytes. A stopped or indefinitely long existing query or
+preparation can still prevent completion indefinitely; OS locks are never stolen by age. A crashed coordinator's
+intent is resumed by its fenced successor; its one recovery lease is an internal drain exemption, released
+before gc completion. It admits no public work until completing or explicitly cancelling that request. Frozen
+readers instead block coordinator startup with `CoordinatorBusy`; they cannot be bypassed by a drain request.
+
+Under writer lock plus exclusive GC lease, mark user pins, the authoritative map, required checkpoint/journal
+ranges and ordinary version/member reachability. Trim only closed journal segments whose records are covered
+by the durable checkpoint and whose row payloads/receipts are no longer referenced by any retained source or
+root. The checkpoint retains client request high-water marks/outcomes so trimming cannot permit duplicate apply.
+Persist/sync an inventory excluding those segments **before** unlinking them; a crash before publication keeps
+the old files, and one after leaves unreferenced files for the next sweep. Never unlink the active segment or
+a segment mixing removable records with still-needed rows. Flush/compaction and checkpointing make rows sealed
+and segments eligible; gc reports `TrimRequiresFlush` and retained bytes if unflushed rows prevent trimming.
+Any requested flush/checkpoint preparation runs outside the writer lock using a finite internal maintenance
+lease, then drops that lease before the guarded gc attempt. It is explicit maintenance, not hidden compaction.
+No flush, checkpoint or rotation has an unguarded deletion path. Completing/cancelling the request publishes idle.
+
+Thus steady new traffic cannot starve an accepted drain, but there is no bounded-time guarantee against an
+existing stalled holder, slow storage or a missing completion call. The drain deliberately rejects new queries
+and preparations while maintenance waits, even if gc has not yet acquired its exclusive lease; report this
+availability cost. P11 under the filed issue #944 owns intent, fairness, trimming and their conformance tests.
 
 The coordinator's admission handler does not wait for the writer lock: it reads a fully published catalog
 pointer. The reader acquires its GC lease before loading that pointer. If gc already has the exclusive lease,
@@ -235,7 +306,8 @@ written by the coordinator
 that binds the checkpoint, exact journal lengths and head commitment. A writer invalidates that descriptor
 durably before its first mutation of a session. A busy frozen-mode fence returns `CoordinatorBusy`, never waits
 for a live writer to exit. Frozen readers hold the shared fence and GC lease for their
-lifetime; writers cannot start until they release it. If the export is dirty, incomplete or crash recovery is
+lifetime; writer startup refuses with `CoordinatorBusy` until they release it, rather than waiting for fairness. If
+the export is dirty, incomplete or crash recovery is
 needed, return `RecoveryRequired`; a writable recovery must precede read-only access. Never silently serve an
 older cut as current. This costs a service for live read-only access, or exclusive frozen ownership for offline
 access. Network filesystems and object stores require #288's accepted fencing protocol before supporting this
@@ -276,7 +348,11 @@ behavior is claimed implemented by these ADRs. Use deterministic gates and a sim
 | Preconditions | Two writers expect the same row revision; one succeeds, one gets a typed refusal |
 | Ref CAS and flush | Matching sealed hash with changed logical coverage cannot overwrite the newer suffix |
 | Unsynced record | Reader cannot observe appended but unsynced bytes before catalog publication |
-| Crash seams | Crash after each write/sync/publication seam; all acknowledged records replay exactly once |
+| Crash seams | Crash at each write/sync/publication seam; acknowledged records replay exactly once |
+| Sync EIO / request 7 | Outcome-unknown, process exit, fresh-inode copy; lookup 7 prevents reissue as 8 |
+| False second fsync | EIO then apparent success on old inode is never accepted as recovery durability |
+| Drain and trim | New leases refuse, old ones drain; checkpoint/inventory-before-unlink preserves outcomes |
+| Rendezvous | Stale/wrong incarnation refuses; only the fence winner replaces endpoints; frozen startup refuses |
 | Corruption | Bad complete frame, domain, sequence, schema or checkpoint refuses; only partial tail is excluded |
 | Checkpoint interruption | Crash at each pointer seam; replay equals oracle, no missing or duplicated row commits |
 | Lease lifetime | Query spans forget/flush/rotation; gc is busy until handles stop; commits still proceed |
@@ -284,6 +360,16 @@ behavior is claimed implemented by these ADRs. Use deterministic gates and a sim
 | Read-only | Live read-only client writes nothing; clean frozen mode works; dirty offline mode refuses |
 | Different domains | Cross-domain statement refuses before returning rows; never chooses separate watermarks |
 | Bounded implementation | Catalog/replay spill accounted; no manager acquisition or new spill inside writer lock |
+
+The sync-error fixture appends client request 7 completely, injects EIO at sync, and observes
+`CommitOutcomeUnknown(7)` plus coordinator process exit. The fake storage layer would return success for a
+second sync on that old inode; assert that call never happens. Fresh recovery verifies and copies the candidate
+bytes into new inodes, syncs/publishes them, then lookup 7 returns committed: the SDK must not resend the operation
+as request 8. In the partial-tail variant, lookup after successful recovery returns definitively not committed,
+and submitting the **same** ID/payload 7 applies it once. While lookup is unavailable/unknown/expired the pending
+client operation cannot advance to 8. Inject copy/new-file-sync/inventory failures too: no cut is admitted and
+no same-incarnation retry is made. Repeated recovery failure requires storage/operator action, not a supervisor
+loop until fsync appears successful.
 
 ## Ordered implementation sub-issues (list only; do not file)
 
@@ -297,15 +383,15 @@ Subsequent steps may be separate PRs; global-cut query admission ships only afte
 | P1 | Domain identity, layout 4 and stable coordinator fence, strict open tests | ADR-0069 steps 1–3 | 300 |
 | P2 | Framed domain record, sequence/length/hash validation and corruption tests | P1; #905 encoding | 400 |
 | P3 | Authoritative lineage catalog and typed CAS/preconditions, no file bypass | P2; ADR-0067 CAS | 400 |
-| P4 | Multi-collection durable append/sync and transaction outcome lookup | P3; #905 | 400 |
+| P4 | Durable publication, outcome-unknown/client state and fatal-exit tests | P3; #905 | 400 |
 | P5 | Prepared catalog publication and memory reservation/replay fence | P4; ADR-0071 S1–S7 | 350 |
-| P6 | Recovery, partial-tail handling, segment rotation and crash seams | P4–P5 | 400 |
+| P6 | Fresh-inode recovery, torn tails, segment rotation and EIO/crash seams | P4–P5 | 400 |
 | P7 | Atomic checkpoint pointer and layout-4 ref projections | P6 | 400 |
 | P8 | Token schema, admission/read linearization and dependency tests | P5–P7 | 350 |
 | P9 | Tessera-owned committed memory/source adapter, accounted lifetimes | P8; #910; ADR-0071 S1–S4 | 400 |
 | P10 | Flush CAS/coverage transaction and later-suffix preservation | P9; #781 | 400 |
-| P11 | GC marking/checkpoint/journal reclamation under exclusive lease | P7, P10 | 350 |
-| P12 | Multi-process transport, coordinator fencing and stale-token tests | P8–P11 | 400 |
+| P11 | Drain intent, guarded gc, checkpoint-based journal trim and tests | P7, P10 | 400 |
+| P12 | Rendezvous/handshake, nonblocking startup fence and stale-token tests | P8–P11 | 400 |
 | P13 | Clean frozen descriptor, writer invalidation and read-only tests | P7, P12 | 350 |
 | P14 | Independent-writer/read-only/crash conformance and public contract | P12–P13; ADR-0071 S12 | 400 |
 | P15 | Commit/replay/cut costs and session growth on reference storage | P14; #905/#911 | 350 |
