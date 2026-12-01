@@ -954,7 +954,7 @@
           # tree — so dropping it from the PR matrix costs **zero** clippy coverage: nix supplies
           # libhdf5 from the closure (`buildInputs`), and every line of hdf5 code still compiles here.
           # It stays exercised release-only, by the cargo-dist channel (`dist-workspace.toml` sets
-          # `features = ["static-hdf5"]`).
+          # `features = ["full", "static-hdf5"]`).
           #
           # `workspaceFeatures` is therefore the explicit "every workspace feature EXCEPT static-hdf5"
           # set. It must be kept exhaustive by hand — cargo has no `--all-features-except`. Adding a
@@ -965,17 +965,39 @@
             cargoClippyExtraArgs =
               "--all-targets --features ${workspaceFeatures} -- -D warnings";
           });
+          # Building the package is a CI proof of the graph without native HDF5 inputs.
+          tessera-lean = tessera-cli-lean;
+          workspace-test-lean = craneLib.cargoNextest (withRamTmpdir (withCpuBudget (commonArgs // {
+            pname = "tessera-workspace-lean";
+            buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+            cargoExtraArgs = "-p tessera-ingest -p tessera-cli --no-default-features";
+            cargoArtifacts = craneLib.buildDepsOnly (commonArgs // {
+              buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+              cargoExtraArgs = "-p tessera-ingest -p tessera-cli --no-default-features";
+            });
+            cargoNextestExtraArgs = nextestFailOnNoTests;
+          })));
           workspace-test = craneLib.cargoNextest (withRamTmpdir (withCpuBudget (commonArgs // {
             inherit cargoArtifacts;
             partitions = 1;
             partitionType = "count";
-            cargoNextestExtraArgs = nextestFailOnNoTests + " --config-file ${pkgs.writeText "ratchet-output.toml" (ratchetOutput "default")}";
+            cargoExtraArgs = "--features tessera-ingest/full,tessera-cli/full";
+            nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.python3 ];
+            cargoNextestExtraArgs = nextestFailOnNoTests + " --config-file ${pkgs.writeText "workspace-test.toml" (ratchetOutput "default" + ''
+              [profile.default.junit]
+              path = "vendor-tests.xml"
+            '')}";
+            postCheck = ''
+              python3 ${./scripts/check-vendor-test-coverage.py} --self-test
+              python3 ${./scripts/check-vendor-test-coverage.py} \
+                "''${CARGO_TARGET_DIR:-target}/nextest/default/vendor-tests.xml"
+            '';
           })));
           # nextest does NOT run doctests, so gate them separately — the "docs-as-tests" layer: every
           # `///` example compiles + runs, so public-API docs can never drift from behaviour.
           workspace-doctest = craneLib.cargoTest (withRamTmpdir (withCpuBudget (commonArgs // {
             inherit cargoArtifacts;
-            cargoTestExtraArgs = "--doc";
+            cargoTestExtraArgs = "--doc --features tessera-ingest/full,tessera-cli/full";
           })));
           workspace-fmt = craneLib.cargoFmt { inherit src; };
 

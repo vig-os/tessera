@@ -64,8 +64,8 @@ zip = { workspace = true, features = ["deflate-flate2-zlib-rs"], optional = true
 [features]
 # `static-hdf5`: build libhdf5 from vendored source (via `hdf5-metno-src`, bundled HDF5 2.2.0) and link
 # it statically, instead of finding a system libhdf5 through pkg-config. OFF by default so dev/nix builds
-# stay fast on the pre-built system library; the release channels (cargo-dist prebuilt binaries, the
-# cargo-dist channel) turns it ON so downloaded binaries need no system HDF5 at all.
+# use a pre-built system library when HDF5 is enabled. The cargo-dist release channel turns this
+# ON so downloaded binaries need no system HDF5 at all.
 # Forwarding through `hdf5-metno` also flips the directly-depended `hdf5-metno-sys` via feature
 # unification (one shared libhdf5 build). SAFE for determinism: HDF5 is read-only *input* (Tessera
 # encodes to Vortex/pcodec), so the libhdf5 version is never in the sealed byte-path — it cannot move

@@ -2279,9 +2279,7 @@ fn run_with_target(cmd: Cmd, target: &mut Option<exit::Target>) -> tessera_core:
                 seed,
             }),
             #[cfg(not(feature = "hdf5"))]
-            BenchAction::Compare { .. } => {
-                Err(tessera_core::Error::BackendNotCompiled("hdf-compound"))
-            }
+            BenchAction::Compare { .. } => Err(tessera_core::Error::BackendNotCompiled("hdf5")),
             #[cfg(feature = "hdf5")]
             BenchAction::Compare {
                 dataset,
