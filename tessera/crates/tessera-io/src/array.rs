@@ -990,6 +990,7 @@ pub fn project_max_3d(
         .map(|(&c, &d)| c.min(d).max(1))
         .collect();
     out_spec.world_frame = None; // a dimensionally-reduced projection has no 3-D frame
+    out_spec.spatial_axes = None;
     Some((out_spec, data_out))
 }
 
@@ -997,7 +998,7 @@ pub fn project_max_3d(
 /// "is anything here", and pairs with [`tessera_core::block::array::WorldFrame::at_level`] for the
 /// level's geometry). Output shape is `ceil(d/2)` per axis (edge blocks clamp); the level keeps the base
 /// dtype (max stays in range). `None` for non-3-D or float arrays (float reduction needs ADR-0024
-/// canonicalisation). Deterministic.
+/// canonicalisation) or bindings other than all three storage axes in order. Deterministic.
 ///
 /// ```
 /// use tessera_core::block::array::ArraySpec;
@@ -1013,7 +1014,7 @@ pub fn project_max_3d(
 /// assert!(downsample_max_3d(&ArraySpec::new(vec![16], "int16"), &ArrayData::I16(vec![0; 16])).is_none());
 /// ```
 pub fn downsample_max_3d(spec: &ArraySpec, data: &ArrayData) -> Option<(ArraySpec, ArrayData)> {
-    if spec.shape.len() != 3 {
+    if spec.shape.len() != 3 || spec.spatial_axis_indices().ok()? != vec![0, 1, 2] {
         return None;
     }
     let vals = data.as_i64()?;
@@ -1817,6 +1818,26 @@ mod tests {
         // floats need canonical reduction first (ADR-0024) → not offered here
         assert_eq!(ArrayData::F32(vec![1.0, 2.0]).as_i64(), None);
         assert_eq!(ArrayData::F64(vec![1.0]).as_i64(), None);
+    }
+
+    #[test]
+    fn downsample_refuses_planar_channels() {
+        let mut spec = ArraySpec::new(vec![2, 2, 3], "uint8").with_axes(vec![
+            "y".into(),
+            "x".into(),
+            "c".into(),
+        ]);
+        spec.spatial_axes = Some(vec!["y".into(), "x".into()]);
+        spec.world_frame = Some(tessera_core::block::array::WorldFrame {
+            affine: [
+                0.0, 0.5, 0.0, 10.0, 0.25, 0.0, 0.0, 20.0, 0.0, 0.0, -1.0, 0.0,
+            ],
+            convention: "LPS".into(),
+            unit: "um".into(),
+            space: "scanner".into(),
+        });
+        spec.validate().unwrap();
+        assert!(downsample_max_3d(&spec, &ArrayData::U8(vec![7; 12])).is_none());
     }
 
     #[test]

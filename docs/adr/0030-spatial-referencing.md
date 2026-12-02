@@ -45,7 +45,12 @@ world_frame = {
 }
 ```
 
-The affine maps the **index vector in declared-axis order** to world: for `axes = [z,y,x]` it acts on
+ADR-0068 amends §1/§4: optional `ArraySpec.spatial_axes` binds two or three named axes to affine
+columns in list order. Without it, the trailing three declared axes retain their existing meaning.
+For planar `[y,x,c]`, `spatial_axes = ["y","x"]` maps `[i_y,i_x,0]`; the third column is a
+perpendicular unit normal completion, not a sampled z axis or section thickness.
+
+The affine maps the **bound index vector** to world: for `axes = [z,y,x]` it acts on
 `[i_z, i_y, i_x, 1]ᵀ → [x, y, z, 1]ᵀ`. Tying the columns to `ArraySpec.axes` makes it self-describing and
 independent of C/F storage order. The affine is a **lossless superset** of all three source conventions
 (NIfTI sform is already this; DICOM IPP/IOP/spacing compose into it; OME-Zarr scale+translation is the
@@ -57,9 +62,13 @@ origin = `t`. We do **not** store a separate `PixelSpacing`/`spacing` field — 
 of truth that can drift. Anisotropy, oblique orientation, and flips are all *in the affine*. The existing
 `ArraySpec.axes` units must agree with `world_frame.unit` (gate-checkable later).
 
-### 3. Pyramid coherence — per-level transforms are **derived**, not stored (SSoT with ADR-0028)
-ADR-0028 builds level *L* by a 2× fold. Only the **base (level-0) affine** is stored. The level-*L*
-geometry is *computed*:
+### 3. Pyramid coherence — generated transforms are derived; every level stores its frame
+
+ADR-0068 corrects this section: each level stores its own `ArraySpec.world_frame` once. Generated
+levels compute that frame with `WorldFrame::at_level`; imported levels preserve source transforms.
+Readers must use stored level frames. The formula below describes generated volumetric levels only;
+the stored-level resolver is ADR-0068 step 2, separate from the planar binding implementation.
+ADR-0028 builds level *L* by a 2× fold. The level-*L* geometry is computed from the **base (level-0) affine** before storage:
 
 ```
 spacing_L = 2^L · spacing_0
@@ -68,16 +77,17 @@ A_L       = A_0 ∘ scale(2^L)  with the origin shift above
 ```
 
 The `(2^L−1)/2` term is the centroid offset of a 2^L block (a downsampled voxel's centre sits at the
-centre of the base voxels it averages) — the classic OME-Zarr per-level `translation`. Storing per-level
-affines would duplicate this; instead the writer **emits** OME-Zarr `coordinateTransformations` per level
+centre of the base voxels it averages) — the classic OME-Zarr per-level `translation`. The generated-volume
+exporter **emits** OME-Zarr `coordinateTransformations` per level
 on export (`scale` = `spacing_L`, `translation` = level offset), all derived from `A_0`. One source of
 truth; the pyramid stays coherent by construction.
 
 ### 4. Spatial axes only — non-spatial axes are referenced by their parameter tables
 For N-D acquisitions (`[t,z,y,x]` dynamic PET, `[dir,z,y,x]` diffusion), the affine references the
 **spatial sub-axes** (`z,y,x`); the non-spatial axes (time, b-value, contrast) are located by their
-**parameter/index tables** (ADR-0029 §3), not by the affine. `world_frame` names which axes are spatial
-(default: the trailing 3 of declared order). The geometry is thus orthogonal to the time/parameter axis —
+**parameter/index tables** (ADR-0029 §3), not by the affine. `ArraySpec.spatial_axes` names which axes are spatial
+(default: the trailing 3 of declared order); see the ADR-0068 planar amendment in §1. The geometry is thus
+orthogonal to the time/parameter axis —
 the same affine applies to every frame of a 4-D block.
 
 ### 5. Registration = a provenance-rooted `transform` product carrying the new frame

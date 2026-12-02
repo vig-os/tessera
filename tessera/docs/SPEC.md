@@ -246,6 +246,17 @@ A block with `kind == "array"` stores its samples as a **single serialized Zarr 
 The array spec carries `shape` (per-axis element counts, C order), `dtype`, `chunks` (cubic chunk
 shape, default 64³), `axes`, and `codec` (one of `"pcodec"`, `"zstd"`, `"auto"`).
 
+- **Spatial binding (ADR-0068).** Optional `spatial_axes` names two planar or three volumetric axes,
+  binding affine columns in list order. Names MUST be distinct and resolve unambiguously in `axes`;
+  a binding requires `world_frame`. Omission retains the trailing-three-axis default (all axes below rank 3)
+  and MUST NOT add a serialized key, preserving existing seals. For interleaved `[y,x,c]`, `["y","x"]`
+  maps `[i_y,i_x,0]` to world; c never contributes distance. Planar column 2 MUST be a perpendicular unit
+  normal, a coordinate completion rather than section thickness. Explicit affines MUST be finite and
+  linearly independent; normal length and orthogonality cosines use absolute tolerance `1e-10`.
+  Invalid declarations return typed `SpatialBinding`. `ArraySpec::index_to_world` accepts full storage-order
+  indices; the low-level `WorldFrame` and spatial descriptor consume bound indices with planar zero completion.
+  Generated volumetric downsampling refuses planar or reordered bindings. The legacy generated-volume
+  OME-Zarr exporter refuses explicit bindings; channel-aware export is tracked by #583.
 - **Codec.** The Zarr array uses one of:
   - `"pcodec"` (**default**, the settled imaging-volume codec — lossless, smallest on real CT/PET) —
     the pcodec array→bytes codec.

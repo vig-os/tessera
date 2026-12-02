@@ -9,7 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional `ArraySpec.spatial_axes` binds planar or volume affine columns to named array axes;
+  `index_to_world` ignores channels and invalid bindings return `SpatialBinding` (ADR-0068 step 1, #1066).
+
 ### Changed
+
+- **Breaking (Rust API):** the new public `ArraySpec.spatial_axes` field breaks external struct literals (#1066).
+  Initialize it with `None` to retain the default binding, or construct the spec with `ArraySpec::new`.
 
 - **Breaking Rust API:** unstored lineage targets now return `UnstoredLineageTarget`, and missing,
   empty or whitespace-only collection fork tokens return `MissingForkToken`, instead of `Invalid` (#1040).
