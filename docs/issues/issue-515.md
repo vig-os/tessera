@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-01T17:10:20Z
+updated: 2026-12-02T13:55:50Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-01T18:35:31.386Z
+synced: 2026-12-02T23:51:08.585Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -42,7 +42,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.54.1
  - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.9.0
  - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.29.0
- - [ ] <!-- unlimit-branch=renovate/age-0.x -->fix(deps): update rust crate age to 0.12
+ - [ ] <!-- unlimit-branch=renovate/age-0.x -->fix(deps): update rust crate age to 0.13
  - [ ] <!-- unlimit-branch=renovate/getrandom-0.x -->fix(deps): update rust crate getrandom to 0.4
  - [ ] <!-- unlimit-branch=renovate/hdf5-metno-0.x -->fix(deps): update rust crate hdf5-metno to 0.15
  - [ ] <!-- unlimit-branch=renovate/png-0.x -->fix(deps): update rust crate png to 0.18
@@ -61,7 +61,6 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.96
  - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.96
  - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.96
- - [ ] <!-- unlimit-branch=renovate/pyarrow-26.x -->build(pip): update dependency pyarrow to v26
  - [ ] <!-- unlimit-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unlimit-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
  - [ ] <!-- unlimit-branch=renovate/ubuntu-26.x -->ci(actions): update dependency ubuntu to v26
@@ -71,6 +70,17 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/toml-1.x -->fix(deps): update rust crate toml to v1
  - [ ] <!-- unlimit-branch=renovate/lock-file-maintenance -->build(pip): lock file maintenance
  - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐
+
+
+---
+
+> [!WARNING]
+> Renovate failed to look up the following dependencies: `Failed to look up pypi package pyarrow: no-result`.
+> 
+> Files affected: `tessera/bench/ecosystems/pyproject.toml`
+
+---
+
 
 ## Open
 
@@ -117,7 +127,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `tracing-subscriber 0.3`
  - `ed25519-dalek 2` → [Updates: `3`]
  - `sha2 0.10` → [Updates: `0.11`]
- - `age 0.11` → [Updates: `0.12`]
+ - `age 0.11` → [Updates: `0.13`]
  - `time 0.3` → [Updates: `lock file @ 0.3.55`]
  - `proptest 1` → [Updates: `lock file @ 1.12.0`]
  - `zip 9.0.5` → [Updates: `lock file @ 9.9.0`]
@@ -275,7 +285,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `numcodecs ==0.16.5` → [Updates: `==0.17.1`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
- - `pyarrow ==24.0.0` → [Updates: `==26.0.1`]
+ - `pyarrow ==24.0.0`
  - `uproot ==5.7.4` → [Updates: `==5.7.8`]
 
 </details>
