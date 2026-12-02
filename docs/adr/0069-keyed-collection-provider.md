@@ -235,8 +235,9 @@ The result must equal committing those operations on top of the same admitted st
 same function configuration. This includes text statistics, embeddings and graph adjacency, not only relational scans.
 Cache correction or explicit refusal follows D3. Sealed-member key pruning still applies; adding an overlay is not
 permission to scan every sealed payload. Caller deltas use ADR-0071's built-in memory, spill-byte and file quotas; a
-caller need not provide caps. Missing classification/field definitions use ADR-0071's encrypted unknown-tier path,
-without classification admission refusal. Their immutable batches may be streamed into verified private runs before
+caller need not provide caps. ADR-0071 encrypts all spill regardless of classification or field definitions,
+without tier lookup or classification admission refusal (owner decision, 2026-12-02). Their immutable batches may be
+streamed into verified private runs before
 execution to release retained memory. Account whole backing allocations, not just Arrow slices. Memory pressure
 triggers spill; disk/quota/I/O or an indivisible unspillable value gives an explicit error, never truncation. Caller
 deltas are labelled hypothetical changes on top of the one committed cut.

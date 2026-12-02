@@ -225,9 +225,13 @@ fence and recovery gate exclude all other domain mutations, while the GC lease r
 the writer lock and revalidate that checkpoint/inventory before persisting recovery state and publishing; an
 unexpected change refuses recovery. That final section uses only prepared buffers/handles, with no spill-manager
 calls or new scratch writes. Replay complete valid records in order into one catalog, validating all
-CAS/preconditions and member closure. A complete record surviving without an acknowledgment is replayed as
-committed. A partial final
-frame is a torn tail and excluded; a complete frame with a bad digest, an interior gap or a wrong domain is
+CAS/preconditions and member closure. Replay refuses a transaction frame for an already-consumed request number,
+including one consumed by an earlier abort or transaction or by the checkpoint's client high-water mark.
+This is corruption, not an idempotent skip: refuse recovery/admission, with no partial catalog published.
+Checkpoint-covered records retained in the journal are boundary-checked rather than applied again; this rule
+applies to frames being replayed after that boundary. A complete record surviving without an acknowledgment is
+replayed as committed. A partial final frame is a torn tail and excluded; a complete frame with a bad digest, an
+interior gap or a wrong domain is
 corruption and refuses recovery. Never skip a bad transaction or publish half its collections.
 
 Journal segments have an ordered inventory with an atomically published, synced pointer; directory listing
@@ -411,6 +415,11 @@ it cannot append or change rows; its buffers/lease are released only when it sto
 applies once. Repeat with crash/replay after the abort. In the opposite race, let 7 own publication first:
 lookup waits and returns committed, never not-committed. Inject abort sync EIO: only unknown plus process exit,
 never a negative answer; fresh recovery settles the surviving abort/commit or records a new abort as appropriate.
+Resend request 7 with the same payload after Abort(7): return the retained aborted outcome (or `OutcomeExpired`
+after detail expiry), never append Txn(7) or apply rows. Conflicting payloads still refuse. A hand-made journal
+containing `Abort(7)` followed by `Txn(7)`, with otherwise valid framing, sequence and digests, must refuse replay
+as an already-consumed request number; it cannot admit a cut or expose Txn(7)'s rows. Repeat with Abort(7) in a
+checkpoint and Txn(7) in its suffix, and with duplicate Txn(7) frames.
 
 ## Ordered implementation sub-issues (list only; do not file)
 

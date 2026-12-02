@@ -151,7 +151,7 @@ a machine with no writable verified spill backend refuses this contract at admis
 One randomly named job directory per statement has mode 0700 and a stable `job.lock`; data files have mode 0600.
 Use descriptor-relative opens with no-follow/exclusive creation inside it, refuse nonregular files, and never
 include keys, column values or source paths in filenames. Public job metadata contains only random job/run IDs,
-owner, format/encryption mode and quota lengths. Cut/config/schema context is protected as D2a requires. Local lock
+owner, format/encryption version and quota lengths. Cut/config/schema context is protected as D2a requires. Local lock
 coherence is required, as for ADR-0069. Sharing a spill root over an
 unsupported network filesystem is refused; it does not inherit repository fencing from #288.
 
@@ -193,46 +193,35 @@ progress step; reject a caller override that cannot reserve it. Do not recursive
 until it happens to fit. The default executor pool bounds one executor, not all independent processes on a host;
 the root disk quota is shared, while host-wide memory scheduling remains the embedding application's responsibility.
 
-### D2a — Schema-bound confidentiality and backup exposure
+### D2a — Universal spill encryption and backup exposure
 
-Pin classification to [ADR-0040 §1](0040-data-protection-and-confidentiality.md)'s `FieldSpec.sensitivity` and
-the admitted table/column sensitivity declarations. The policy is part of query configuration, not an unnamed
-external PHI gate. Propagate the maximum tier of **all** fields used, including predicates, joins, keys, order,
-graph edges and aggregates, into derived state. A count or score can disclose a sensitive selection too. There
-is no implicit downgrade by projection/aggregation. An unclassified source, no matching FieldSpec/column contract
-or a UDF with unknown classification flow is `unknown`, treated as `identifying` for spill purposes. This
-never causes an admission refusal, including for generic ingest or caller deltas with no field definitions.
-Explicit registered tiers remain binding. An omitted serialized tier is `unknown` for spill even though the
-legacy serde `Sensitivity` default is Public: preserve declaration presence from the authenticated source schema
-before applying serde defaults. Programmatic schemas likewise need explicit classification provenance to permit
-plaintext. Missing/uncertain provenance encrypts; do not infer Public from a default or infer PHI from field names.
-This changes spill policy, not the core enum, existing sealed bytes or schema migration rules.
+**Owner decision (2026-12-02): encrypt all spill.** Every spill file uses XChaCha20-Poly1305 with a fresh
+per-job in-memory key, whatever the input tier: public, coded, sensitive, identifying, unknown or absent.
+There is no plaintext spill path. No tier lookup or declared-tier inference occurs in the spill path;
+spill safety does not depend on classification metadata, field names, UDF propagation or caller annotations.
+Encrypt from the first run, including derived keys/statistics, logical headers and value-bearing indexes.
+Only the minimal public envelope/proof metadata specified below remains clear; it contains no row values or
+logical schema/context. This rule covers all operators, caller deltas and source/catalog temporary state.
 
-| Effective tier for the job | Spill policy |
-|---|---|
-| `public` | Plaintext permitted under private-directory/file permissions |
-| `coded` | Plaintext permitted; ADR-0040's vocabulary classification must actually be declared |
-| `sensitive` | All job values and logical schema/context metadata encrypted with a fresh in-memory job key |
-| `identifying` | Same mandatory encryption; plaintext is never permitted, even for individual runs |
-| `unknown` / unresolved / omitted | Encrypted exactly like `identifying`; no classification admission refusal |
-
-If any dependency is sensitive/identifying/unknown, encrypt the entire job from its first run, including derived
-keys/statistics and logical headers or value-bearing indexes. Do not write a public run first and upgrade later.
-Operators/UDFs lacking a proved tier propagation contract propagate unknown and use encryption. Classification
-alone never refuses an in-memory or spilling query; de-identification needs explicitly classified input.
+The current format cannot distinguish deliberate Public classification from defaults: `Column.sensitivity`
+omits Public on serialization (`tessera-core/src/block/table.rs:304`), while `FieldSpec::new` defaults to Public
+and the field is serialized (`tessera-core/src/schema.rs:130–131`, `:181`). Source citations checked against
+`origin/dev` `a3dccd0f` (2026-12-02). The owner rejected classification-dependent spill safety on that basis.
+The ADR-0040 format question is tracked separately by the architect; this proposal adds no declared-tier marker,
+format change or classification migration. Classification remains relevant to ADR-0040's other policies.
 
 Use an audited XChaCha20-Poly1305 AEAD implementation, separate from product age envelopes. Generate one 256-bit
 job key and a random 128-bit nonce prefix from the OS CSPRNG; each encrypted chunk uses that prefix plus a unique
-checked 64-bit counter, shared across **all encrypted** run/header/metadata chunks of that job. No nonce/key reuse;
+checked 64-bit counter, shared across **all** run/header/metadata chunks of that job. No nonce/key reuse;
 counter overflow or RNG failure fails the job. Associated data binds format, random job/run IDs, chunk kind,
 ordinal and length. Persist only ciphertext, nonces/tags and non-sensitive routing/length/proof metadata. The canonical
 logical header (cut/config/schema binding) is encrypted too. Only ordinal/offset/length information and hashes
 of ciphertext may remain in a public proof index/footer; any index containing values or field names is an
-encrypted data chunk. Public proofs expose no hash of identifying plaintext. See the
+encrypted data chunk. Public proofs expose no hash of plaintext values. See the
 [AEAD
 construction](https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction).
 
-The key lives only in an accounted, locked, non-dumpable memory allocation; disable core dumps for the encrypted
+The key lives only in an accounted, locked, non-dumpable memory allocation; disable core dumps for every spill
 executor, avoid key copies/fork/exec inheritance, and zeroize it after all workers stop on completion, error or
 cancellation. Failure to lock/protect key memory returns `EncryptedSpillUnavailable`, never plaintext fallback.
 On Linux, `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0` affect the entire executor OS process, including an embedding
@@ -245,9 +234,9 @@ it; crash cleanup does not decrypt or resume orphan runs. Privileged host memory
 plaintext application/scan memory are outside this spill-at-rest guarantee and need host-level protection.
 
 The default home-cache root **may be included in backups**; neither 0700/0600 nor deletion removes backup copies.
-Public/coded plaintext can survive there after job cleanup. Protected-job backups contain ciphertext plus sizes,
-file counts, nonces and timing evidence; the in-memory-only key is not backed up by this protocol. Do not claim
-secure erasure or hide this metadata exposure. Local scratch selection is not proof of backup exclusion either.
+For every input tier, spill backups contain ciphertext plus sizes, file counts, nonces and timing evidence;
+the in-memory-only key is not backed up by this protocol. Do not claim secure erasure or hide this metadata
+exposure. Local scratch selection is not proof of backup exclusion either.
 A policy forbidding even those metadata disclosures refuses this backend. S4 owns AEAD/key handling and S15 tests
 backup copies and refusal paths; adding a direct crypto dependency also requires ADR-0057's feature-snapshot gate.
 
@@ -262,7 +251,7 @@ fits the grant. A truly indivisible value larger than the grant follows D1's err
 before a run is published.
 
 For each frame, compute a domain-separated BLAKE3 leaf over header commitment, frame ordinal, encoded length
-and exact stored bytes (ciphertext plus AEAD tag for encrypted jobs). Bind the encrypted logical header through
+and exact stored bytes (ciphertext plus AEAD tag for every job). Bind the encrypted logical header through
 its ciphertext commitment; only minimal random IDs, lengths and nonces are public. The 1 MiB cap applies to
 plaintext/IPC chunks; AEAD tags, framing and proofs have separately reserved memory/disk overhead. Build a Merkle
 tree of leaves
@@ -280,14 +269,14 @@ resumes, the query. Failure to complete a run discards it and fails the query; n
 input. For an orderly read:
 
 1. Check file length and public envelope/index/footer layout against the retained descriptor before opening
-   its cursor. Verify the stored logical header against its retained BLAKE3 commitment; for an encrypted header,
+   its cursor. Verify the stored logical header against its retained BLAKE3 commitment;
    authenticate/decrypt it before comparing schema, cut and operator. Footer/routing fields are checked against
    descriptor commitments; public proof paths contain only ciphertext hashes/offsets. Reject truncation,
    trailing bytes or a wrong context/ordinal/version. A value-bearing index is verified as a data chunk below.
 2. Read one frame and its proof into reserved buffers. Verify the BLAKE3 leaf and Merkle path against the retained
-   descriptor **before** decryption/Arrow decoding or returning any row. For encrypted chunks, verify AEAD
-   authentication next, then pass the same verified/decrypted buffers to the decoder. Authentication mismatch
-   fails the query exactly like a BLAKE3 mismatch. Use those buffers for decoding,
+   descriptor **before** decryption/Arrow decoding or returning any row. Verify AEAD
+   authentication for every chunk next, then pass the same verified/decrypted buffers to the decoder.
+   Authentication mismatch fails the query exactly like a BLAKE3 mismatch. Use those buffers for decoding,
    avoiding a verify-then-reread window. Validate Arrow IPC lengths/types as well; a digest is not a parser check.
 3. Release the verified buffer only after decoded batches no longer reference it. Count both when decoding copies.
    A corrupt proof/index is a query failure, never a reason to skip a frame or trust it without verification.
@@ -399,7 +388,10 @@ Spill adds encode/decode, BLAKE3/Merkle proof work, disk I/O and merge passes; s
 output of a merge. Cleanup can fail, disks can fill, large indivisible values can exceed a grant, and long source
 leases can retain journal data outside the spill quota. Disk quotas do not include canonical repository bytes;
 Issue #910 source-retention metrics remain separate. Default spills make ordinary operator growth executable, not an
-unlimited-memory/disk promise. No spill performance numbers have been measured for this proposal. The root manager
+unlimited-memory/disk promise. Universal AEAD adds CPU work to every spill, including public/coded data;
+its cost is unmeasured.
+S16 must measure encryption/decryption CPU time and throughput separately from hashing, I/O and merge work.
+No spill performance numbers have been measured for this proposal. The root manager
 serializes reservation
 extensions across processes even though payload I/O is outside the lock. S16 must measure acquisition count,
 wait/hold time, throughput and bytes per reservation at 1/2/4 competing processes and several frame/write sizes,
@@ -408,6 +400,8 @@ separately from crypto/hash/merge time. Do not describe that path as contention-
 | Alternative | Decision and reason |
 |---|---|
 | Defaults plus verified external algorithms | Chosen per owner, 2026-12-01; bounded working state and exact results |
+| Tier-selective encryption | Rejected by owner, 2026-12-02; current tier metadata cannot establish intent |
+| Format-level declared-tier marker | Rejected here by owner, 2026-12-02; ADR-0040 format bug is separate |
 | Mandatory caller caps with fail-on-full map | Rejected by owner, 2026-12-01; no usable default or spill behavior |
 | Unbounded maps / host-sized budgets | Rejected; data/core count can drive process memory without a declared bound |
 | Default DataFusion spill without integration | Rejected; advisory accounting and no anchored BLAKE3 contract |
@@ -431,7 +425,7 @@ post-change pass with actual exit codes; no runtime implementation is included i
 | Stable numeric result | Ties, scores and corpus stats agree across budgets/run boundaries/partitions |
 | Plain float aggregates | SUM/AVG exact oracle, memory/spill, 1/2/8 partitions; special values and cancellation |
 | Spill lock order | Shared GC -> manager allowed; no manager -> repository edges; writer/gc overlap completes |
-| Sensitivity/backup | Explicit public/coded clear; protected/unknown/omitted tiers AEAD; backups contain no keys |
+| Universal encryption/backup | Every tier uses AEAD; no tier lookup or plaintext path; backups contain no keys |
 | Memory limits | Small/nested cgroups reduce grants or refuse before data; unresolved limits never use host RAM |
 | Thread/partition split | Sum reservations <=G and runnable CPU permits <=T at TESSERA_MAX_THREADS=1/2/8 |
 | HPC root selection | NFS home selects validated local scheduler/tmp scratch; explicit NFS and tmpfs refuse |
@@ -449,10 +443,13 @@ post-change pass with actual exit codes; no runtime implementation is included i
 | Default selection | Reference run records managed/RSS/disk costs separately; review defaults |
 
 Generic-ingest and caller-delta fixtures omit field definitions/classifications and run both a fitting query
-and forced spill without caller caps. Both succeed with identical rows; every spill is encrypted. A legacy schema
-with `patient_id` but no serialized tier also encrypts despite serde's Public default. Explicit Public/Coded is
-tested separately. Inject missing declaration provenance and unknown UDF flow: encrypted, never classification
-refusal. Genuine key-lock/crypto failures still return `EncryptedSpillUnavailable`, never plaintext fallback.
+and forced spill without caller caps. Both succeed with identical rows. Test public, coded, sensitive,
+identifying, unknown and omitted tiers: every resulting spill is encrypted with the same protocol. Include
+`Column` with deliberate Public omitted on serialization and default-Public `FieldSpec::new`; neither triggers
+a different path. A tier accessor that fails if called proves there is no spill-side tier lookup or inference.
+Inspect run/header/value-index files and backup copies: no plaintext values, logical schema or job key; only
+the specified public envelope/proof metadata. Inject key-lock/crypto failures: `EncryptedSpillUnavailable`,
+never plaintext fallback. Crash cleanup deletes orphans without decrypting or recovering a job key.
 Native-platform fixtures exercise cgroup-v1 ancestor limits, unlimited host defaults and macOS physical/available
 probes with the same pool fractions; absent probes are distinguished from an unsupported platform shortcut.
 Embedding-host tests observe the documented process-wide core/debug setting until exit and key cleanup.
@@ -468,7 +465,7 @@ The provider enables spill only after the operators it supports have conformance
 | S1 | Native v1/v2/macOS defaults, admission probes and metrics schema | ADR-0062 scan budgets | 400 |
 | S2 | Shared thread/partition grants, Arrow accounting and merge reserves | S1 | 400 |
 | S3 | Local-root selection, lock order and cross-process quota reservations | S2 | 400 |
-| S4 | Tier presence/provenance, AEAD key contract and anchored proofs | S2–S3 | 400 |
+| S4 | Universal AEAD/key contract, encrypted frames and anchored proofs | S2–S3 | 400 |
 | S5 | Bounded verified run writer/reader, publication and corruption tests | S4 | 400 |
 | S6 | External sort runs and bounded merge primitive | S5 | 400 |
 | S7 | Completion/cancellation/orphan cleanup and creation-crash tests | S3, S5–S6 | 400 |
@@ -486,6 +483,10 @@ The provider enables spill only after the operators it supports have conformance
 S1–S4 provide reusable resource/format types, not permission for ADR-0070 to publish partially written spill runs;
 any protocol path actually reading/writing temporary state also needs S5–S7. Query/source code can be developed
 against these interfaces, but spill cannot be advertised until its implementation and acceptance tests exist.
+
+## Owner decision (2026-12-02)
+
+Encrypt all spill, independent of classification; D2a records the protocol and rejected alternatives.
 
 ## Open questions for the owner
 
