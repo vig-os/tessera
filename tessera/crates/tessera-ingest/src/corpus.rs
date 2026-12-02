@@ -83,6 +83,8 @@ pub const LIVE_HAZARDS: &[&str] = &["H1", "H3", "H4", "H6", "H8", "H9", "H10", "
 pub const EXPECTED_COUNTS: &[(&str, usize)] = &[
     // `default` = arrow + parquet + csv, which is every generic lane P1 ships.
     ("default", 14),
+    ("default-dicom", 14),
+    ("default-hdf5", 14),
     // `full` and `--all-features` add vendor decoders and the `sql`/`cloud` surfaces; neither adds a
     // generic lane, so the count is unchanged. That invariance is itself the claim: a feature may
     // decide whether a format is readable, never how one encodes.

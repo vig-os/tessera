@@ -39,7 +39,12 @@ fn configuration() -> &'static str {
     // second — and that combination runs a DIFFERENT number of fixtures, which is precisely what this
     // name feeds.
     if cfg!(feature = "csv") && cfg!(feature = "npy") && cfg!(feature = "npz") {
-        "default"
+        match (cfg!(feature = "dicom"), cfg!(feature = "hdf5")) {
+            (true, true) => "full",
+            (true, false) => "default-dicom",
+            (false, true) => "default-hdf5",
+            (false, false) => "default",
+        }
     } else if cfg!(feature = "parquet")
         && !cfg!(feature = "csv")
         && cfg!(feature = "npy")

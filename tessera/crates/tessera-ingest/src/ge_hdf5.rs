@@ -285,7 +285,7 @@ pub fn read_compound(path: &std::path::Path, dataset: &str) -> Result<TableData>
 }
 
 /// Default row-slab for streaming reads — rows pulled per HDF5 hyperslab (the bounded-memory unit).
-pub const STREAM_SLAB_ROWS: usize = 1 << 16;
+pub const STREAM_SLAB_ROWS: usize = crate::spec::DEFAULT_SLAB_ROWS;
 
 /// Soft ceiling on one streaming slab's transient read buffer (#325): it bounds how many WHOLE
 /// chunks are swallowed per `H5Dread`, but it is **not** a hard cap on the buffer.

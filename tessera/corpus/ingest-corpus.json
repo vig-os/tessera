@@ -2,6 +2,8 @@
   "expected_counts": {
     "all-features": 14,
     "default": 14,
+    "default-dicom": 14,
+    "default-hdf5": 14,
     "full": 14,
     "parquet-no-csv": 7,
     "parquet-npy-no-npz": 11

@@ -77,7 +77,10 @@ const DEFAULT_REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-
 ///
 /// `default` is a meta-feature that forwards to the real lanes, so treating it as one would recreate the
 /// global list this change removes.
-const NOT_A_LANE: &[&str] = &["default"];
+// `full` and `static-hdf5` select capabilities/linkage, not independent readers.
+// The legacy vendor readers do not emit `ingest_decoder` records (see spec's reserved-key
+// validation); gating their availability must not introduce a new sealed recipe.
+const NOT_A_LANE: &[&str] = &["default", "full", "static-hdf5", "dicom", "hdf5"];
 
 /// Crates whose pinned version **and source** go into a lane's digest: everything on that lane's path
 /// that can change a decoded value.
@@ -447,7 +450,7 @@ pub fn closure<'a>(pkgs: &'a [Pkg], roots: &[String]) -> Vec<&'a Pkg> {
 /// The ingest lanes and the crates each one's Cargo feature declares, read from `[features]`.
 ///
 /// Derived rather than restated: a lane is a feature whose transitive expansion enables at least one
-/// `dep:` (so `static-hdf5`, which only forwards `hdf5-metno/…`, is not a lane), minus [`NOT_A_LANE`].
+/// `dep:`, minus [`NOT_A_LANE`] (capability/linkage selectors and legacy vendor readers).
 /// Adding a decoder crate to a lane's feature therefore puts it in that lane's digest with no second
 /// edit — and forgetting the second edit is how the global list drifted in the first place.
 ///
