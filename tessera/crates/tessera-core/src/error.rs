@@ -12,6 +12,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// An ordered stored-level sequence violates ADR-0068 geometry requirements.
+    #[error("invalid geometry at pyramid level {level}: {reason}")]
+    LevelGeometry {
+        /// Zero-based position in the supplied sequence (0 for an empty sequence).
+        level: usize,
+        /// The violated frame, binding, dimension or factor requirement.
+        reason: String,
+    },
+
     /// An explicit array spatial binding or a storage-order coordinate has an invalid declaration
     /// or rank (ADR-0068). `reason` describes the violated axis/geometry requirement.
     #[error("invalid spatial binding: {reason}")]
@@ -642,7 +651,8 @@ impl Error {
             | Self::UnsupportedRepositoryLayout { .. }
             | Self::RefKindMismatch { .. }
             | Self::RefTargetUnreadable { .. } => StoreDamaged,
-            Self::SpatialBinding { .. }
+            Self::LevelGeometry { .. }
+            | Self::SpatialBinding { .. }
             | Self::AmbiguousObjectKind
             | Self::DuplicateMemberReference { .. }
             | Self::Io(_)

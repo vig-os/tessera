@@ -152,6 +152,114 @@ impl WorldFrame {
     }
 }
 
+/// Resolved geometry borrowed from one stored pyramid level (ADR-0068 §2).
+/// Derived values are read-time results; they are never serialized into the manifest.
+#[derive(Debug, PartialEq)]
+pub struct LevelGeometry<'a> {
+    /// The exact stored frame, including the source translation.
+    pub world_frame: &'a WorldFrame,
+    /// Storage-axis positions in affine-column order; excludes the planar normal and channels.
+    pub spatial_axes: Vec<usize>,
+    /// Column-norm spacing ratios to level 0, in bound spatial-axis order.
+    pub downsample_factors: Vec<f64>,
+}
+
+/// Resolve a non-empty, numerically ordered sequence of spatially referenced level specs.
+///
+/// Every level uses its stored frame, for generated and imported pyramids alike. Factors may be
+/// fractional and anisotropic; neither dimensions nor level numbers determine transforms. Frames
+/// must be finite and invertible, with matching convention, unit, space, axes and binding. Spatial
+/// dimensions cannot grow; non-spatial dimensions stay constant. Factors must be finite, >= 1,
+/// non-decreasing per bound axis, with at least one strict increase at every successive level.
+/// Computed column norms and determinant must be finite and non-zero in f64 arithmetic.
+/// Translations and orientations are preserved, without a crop-origin or centroid adjustment.
+///
+/// Returns [`crate::Error::LevelGeometry`] with the offending zero-based level and reason for any
+/// invalid sequence (level 0 for an empty sequence). This does not group blocks or validate a
+/// product schema; callers supply level order. [`WorldFrame::at_level`] remains a generated-volume
+/// construction helper, and the generated-only OME-Zarr exporter is unchanged (#583).
+pub fn resolve_level_geometry(levels: &[ArraySpec]) -> crate::Result<Vec<LevelGeometry<'_>>> {
+    let bad = |level, reason: &str| crate::Error::LevelGeometry {
+        level,
+        reason: reason.into(),
+    };
+    let base = levels
+        .first()
+        .ok_or_else(|| bad(0, "at least one level is required"))?;
+    let mut resolved: Vec<LevelGeometry<'_>> = Vec::with_capacity(levels.len());
+    for (level, spec) in levels.iter().enumerate() {
+        spec.validate()
+            .map_err(|error| bad(level, &error.to_string()))?;
+        let axes = spec
+            .spatial_axis_indices()
+            .map_err(|error| bad(level, &error.to_string()))?;
+        let wf = spec
+            .world_frame
+            .as_ref()
+            .ok_or_else(|| bad(level, "world_frame is required"))?;
+        let spacing = wf.spacing();
+        let a = &wf.affine;
+        let determinant = a[0] * (a[5] * a[10] - a[6] * a[9]) - a[1] * (a[4] * a[10] - a[6] * a[8])
+            + a[2] * (a[4] * a[9] - a[5] * a[8]);
+        if !a.iter().all(|v| v.is_finite())
+            || !spacing.iter().all(|s| s.is_finite() && *s > 0.0)
+            || !determinant.is_finite()
+            || determinant == 0.0
+            || axes.is_empty()
+            || spec.shape.contains(&0)
+        {
+            return Err(bad(
+                level,
+                "positive dimensions and finite, invertible geometry are required",
+            ));
+        }
+        if spec.axes != base.axes || spec.spatial_axes != base.spatial_axes {
+            return Err(bad(level, "axes and spatial binding must match level 0"));
+        }
+        let base_frame = resolved.first().map_or(wf, |geometry| geometry.world_frame);
+        if wf.convention != base_frame.convention
+            || wf.unit != base_frame.unit
+            || wf.space != base_frame.space
+        {
+            return Err(bad(level, "convention, unit and space must match level 0"));
+        }
+        let base_spacing = base_frame.spacing();
+        let factors: Vec<_> = (0..axes.len())
+            .map(|c| spacing[c] / base_spacing[c])
+            .collect();
+        if !factors.iter().all(|f| f.is_finite() && *f >= 1.0) {
+            return Err(bad(level, "downsample factors must be finite and >= 1"));
+        }
+        if let Some(previous) = resolved.last() {
+            let pairs: Vec<_> = factors.iter().zip(&previous.downsample_factors).collect();
+            if pairs.iter().any(|(now, before)| now < before)
+                || !pairs.iter().any(|(now, before)| now > before)
+            {
+                return Err(bad(
+                    level,
+                    "factors must not decrease and at least one must increase",
+                ));
+            }
+            for (axis, (&now, &before)) in
+                spec.shape.iter().zip(&levels[level - 1].shape).enumerate()
+            {
+                if now > before || (!axes.contains(&axis) && now != before) {
+                    return Err(bad(
+                        level,
+                        "dimensions cannot grow; non-spatial extents must stay constant",
+                    ));
+                }
+            }
+        }
+        resolved.push(LevelGeometry {
+            world_frame: wf,
+            spatial_axes: axes,
+            downsample_factors: factors,
+        });
+    }
+    Ok(resolved)
+}
+
 /// Default axis names for a given rank: 3-D → `[z,y,x]`, 2-D → `[y,x]`, else `[dim0,dim1,…]`.
 pub fn default_axes(rank: usize) -> Vec<String> {
     match rank {
