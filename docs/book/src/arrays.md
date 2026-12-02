@@ -43,6 +43,22 @@ records the **concrete** codec: `auto` is resolved at write time and a reader ne
   `derived_from` provenance edge back to the source. Levels above 0 are derived blocks
   (`class: "derived"`, SPEC §5), so the pyramid's `content_hash` is level 0's alone.
 
+## Reading level geometry
+
+Rust callers use `tessera_core::block::array::resolve_level_geometry(&levels)` with specs in numeric
+level order. Each `ResolvedLevelGeometry` result borrows the exact stored frame and exposes storage-axis positions and per-axis
+spacing ratios to level 0. The result type is `#[non_exhaustive]`; callers read its public fields.
+Generated frames already contain their centroid shift; imported frames retain
+source translations, including crop offsets. Anisotropic or fractional factors are valid (for example,
+3× along y and 7× along x); dimensions do not determine scale. Explicit spatial bindings exclude channels.
+
+The resolver requires a non-empty sequence with a frame on every level, matching axes/bindings and
+convention/unit/space, positive dimensions, finite invertible geometry and non-decreasing factors >= 1.
+At least one bound factor must increase at each step; spatial dimensions cannot grow and non-spatial
+extents stay constant. Violations return `Error::LevelGeometry { level, reason }` (failure class `Other`).
+It reads metadata only and does not change samples or seals. `WorldFrame::at_level` and the existing
+OME-Zarr exporter remain generated-volume helpers; imported/channel-aware export is tracked by #583.
+
 ## Stats without decoding
 
 `count`, `min`, `max`, `sum` are **monoids**: a chunk's value folds from its voxels, and a parent's

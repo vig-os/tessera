@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `resolve_level_geometry` reads stored generated/imported pyramid frames and derives anisotropic,
+  fractional downsample factors through spatial bindings in non-exhaustive `ResolvedLevelGeometry` results;
+  invalid sequences return `Error::LevelGeometry` (#1067).
+
 - Optional `ArraySpec.spatial_axes` binds planar or volume affine columns to named array axes;
   `index_to_world` ignores channels and invalid bindings return `SpatialBinding` (ADR-0068 step 1, #1066).
 
