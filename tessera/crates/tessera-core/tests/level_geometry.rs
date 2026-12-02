@@ -83,7 +83,7 @@ fn fractional_factors_and_nontrailing_binding() {
 
 #[test]
 fn invalid_level_geometry_is_typed() {
-    let mut cases = vec![vec![]];
+    let mut cases = vec![(vec![], 0, "at least one level is required")];
     for mutation in 0..15 {
         let mut specs = planar();
         match mutation {
@@ -111,14 +111,70 @@ fn invalid_level_geometry_is_typed() {
             }
             _ => unreachable!(),
         }
-        cases.push(specs);
+        let reason = match mutation {
+            0 => "invalid spatial binding: world_frame is required",
+            1 | 10 | 11 => "convention, unit and space must match level 0",
+            2 | 3 => "dimensions cannot grow; non-spatial extents must stay constant",
+            4 | 9 => "factors must not decrease and at least one must increase",
+            5 => "downsample factors must be finite and >= 1",
+            6 | 13 => "invalid spatial binding: affine must be finite and non-degenerate",
+            7 => "positive dimensions and finite, invertible geometry are required",
+            8 | 12 => "axes and spatial binding must match level 0",
+            14 => "degenerate world_frame: an axis has zero spacing",
+            _ => unreachable!(),
+        };
+        let level = match mutation {
+            9 => 2,
+            14 => 0,
+            _ => 1,
+        };
+        cases.push((specs, level, reason));
     }
-    for specs in cases {
-        let error = resolve_level_geometry(&specs).unwrap_err();
-        assert!(matches!(error, tessera_core::Error::LevelGeometry { .. }));
-        assert_eq!(
-            error.failure_class(),
-            tessera_core::error::FailureClass::Other
-        );
+    for (specs, level, reason) in cases {
+        assert_refusal(&specs, level, reason);
     }
+}
+
+fn assert_refusal(specs: &[ArraySpec], expected_level: usize, expected_reason: &str) {
+    let error = resolve_level_geometry(specs).unwrap_err();
+    assert_eq!(
+        error.failure_class(),
+        tessera_core::error::FailureClass::Other
+    );
+    match error {
+        tessera_core::Error::LevelGeometry { level, reason } => {
+            assert_eq!(level, expected_level, "{reason}");
+            assert!(
+                reason.contains(expected_reason),
+                "expected {expected_reason:?}, got {reason:?}"
+            );
+        }
+        other => panic!("expected LevelGeometry, got {other}"),
+    }
+}
+
+#[test]
+fn channel_extent_cannot_shrink() {
+    let mut specs = planar();
+    specs[1].shape[2] = 1;
+    assert_refusal(
+        &specs,
+        1,
+        "dimensions cannot grow; non-spatial extents must stay constant",
+    );
+}
+
+#[test]
+fn unbound_volume_rejects_dependent_columns() {
+    let mut spec = volume();
+    let a = &mut spec.world_frame.as_mut().unwrap().affine;
+    // Non-zero columns [2,0,0] and [4,0,0] are parallel; the legacy validator accepts them.
+    a[1] = 4.;
+    a[5] = 0.;
+    spec.validate().unwrap();
+    assert_refusal(
+        &[spec],
+        0,
+        "positive dimensions and finite, invertible geometry are required",
+    );
 }

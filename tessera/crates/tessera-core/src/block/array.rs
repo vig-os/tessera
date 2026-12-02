@@ -155,7 +155,8 @@ impl WorldFrame {
 /// Resolved geometry borrowed from one stored pyramid level (ADR-0068 §2).
 /// Derived values are read-time results; they are never serialized into the manifest.
 #[derive(Debug, PartialEq)]
-pub struct LevelGeometry<'a> {
+#[non_exhaustive]
+pub struct ResolvedLevelGeometry<'a> {
     /// The exact stored frame, including the source translation.
     pub world_frame: &'a WorldFrame,
     /// Storage-axis positions in affine-column order; excludes the planar normal and channels.
@@ -178,7 +179,9 @@ pub struct LevelGeometry<'a> {
 /// invalid sequence (level 0 for an empty sequence). This does not group blocks or validate a
 /// product schema; callers supply level order. [`WorldFrame::at_level`] remains a generated-volume
 /// construction helper, and the generated-only OME-Zarr exporter is unchanged (#583).
-pub fn resolve_level_geometry(levels: &[ArraySpec]) -> crate::Result<Vec<LevelGeometry<'_>>> {
+pub fn resolve_level_geometry(
+    levels: &[ArraySpec],
+) -> crate::Result<Vec<ResolvedLevelGeometry<'_>>> {
     let bad = |level, reason: &str| crate::Error::LevelGeometry {
         level,
         reason: reason.into(),
@@ -186,7 +189,7 @@ pub fn resolve_level_geometry(levels: &[ArraySpec]) -> crate::Result<Vec<LevelGe
     let base = levels
         .first()
         .ok_or_else(|| bad(0, "at least one level is required"))?;
-    let mut resolved: Vec<LevelGeometry<'_>> = Vec::with_capacity(levels.len());
+    let mut resolved: Vec<ResolvedLevelGeometry<'_>> = Vec::with_capacity(levels.len());
     for (level, spec) in levels.iter().enumerate() {
         spec.validate()
             .map_err(|error| bad(level, &error.to_string()))?;
@@ -251,7 +254,7 @@ pub fn resolve_level_geometry(levels: &[ArraySpec]) -> crate::Result<Vec<LevelGe
                 }
             }
         }
-        resolved.push(LevelGeometry {
+        resolved.push(ResolvedLevelGeometry {
             world_frame: wf,
             spatial_axes: axes,
             downsample_factors: factors,

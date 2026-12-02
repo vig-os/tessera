@@ -46,8 +46,9 @@ records the **concrete** codec: `auto` is resolved at write time and a reader ne
 ## Reading level geometry
 
 Rust callers use `tessera_core::block::array::resolve_level_geometry(&levels)` with specs in numeric
-level order. Each result borrows the exact stored frame and exposes storage-axis positions and per-axis
-spacing ratios to level 0. Generated frames already contain their centroid shift; imported frames retain
+level order. Each `ResolvedLevelGeometry` result borrows the exact stored frame and exposes storage-axis positions and per-axis
+spacing ratios to level 0. The result type is `#[non_exhaustive]`; callers read its public fields.
+Generated frames already contain their centroid shift; imported frames retain
 source translations, including crop offsets. Anisotropic or fractional factors are valid (for example,
 3× along y and 7× along x); dimensions do not determine scale. Explicit spatial bindings exclude channels.
 
