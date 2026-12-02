@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-io-v0.1.0-alpha.8...tessera-io-v0.1.0-alpha.9) - 2026-12-02
+
+### Added
+
+- *(core)* planar spatial binding for interleaved-channel arrays
+
+### Fixed
+
+- typed errors for unstored lineage targets and missing fork tokens
+
 ## [0.1.0-alpha.8](https://github.com/vig-os/tessera/compare/tessera-io-v0.1.0-alpha.7...tessera-io-v0.1.0-alpha.8) - 2026-11-27
 
 ### Added
