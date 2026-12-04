@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-10-18T22:23:57Z
-updated: 2026-11-22T14:18:10Z
+updated: 2026-12-03T09:10:41Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/628
-comments: 6
+comments: 7
 labels: feature, question, priority:medium, effort:large, area:core, area:io, area:integrity, adr
 assignees: none
 milestone: none
 projects: none
 parent: 778
 children: none
-synced: 2026-11-23T10:16:34.732Z
+synced: 2026-12-04T02:50:31.018Z
 ---
 
 # [Issue 628]: [perf(format): string-heavy tables are ~3x larger than Parquet — normalize forbids Vortex's zstd compact encoding](https://github.com/vig-os/tessera/issues/628)
@@ -120,4 +120,23 @@ Measured on real text, for the scitadel-hub size model (S-015, nerdmachines/scit
 
 So on prose the cost is about 1.9× Parquet zstd, not 3×, and numeric columns are smaller than Parquet. At the hub's phase-1 scale (17 million papers with text) that is 0.46 TB against about 0.24 TB for the text column alone. The hub's hot set keeps this column, so the ask is the same as above: allow `vortex.zstd` for string columns in the normalised set, or document the cost.
 
+
+---
+
+# [Comment #7]() by [gerchowl]()
+
+_Posted on December 3, 2026 at 09:10 AM_
+
+Downstream use case (histology feature tables, migrating to `.tsra`; no data attached): +1 to deciding `vortex.zstd` / the compact preset for the normalized encoding set.
+
+Our per-node tables (cells and tiles, up to ~10^7 rows per batch) are mostly numeric, so pcodec-like encodings are fine there. Three kinds of columns are string-ish, though:
+- **categorical labels** (class, review_state, artefact reason). We plan to store these as integer codes plus a dictionary, or as Arrow dictionary-encoded columns. Please confirm that dictionary encoding survives normalize and sealing.
+- **provenance / config strings and JSON.** These mostly belong in the manifest metadata, not in per-row columns. Some per-run tables carry them, though, and those are exactly the FSST-only case reported above.
+- **free-text notes** (review comments). Small volume.
+
+If zstd for strings stays forbidden for format stability, a documented rule would help:
+- 'dictionary-encode low-cardinality strings; keep JSON in the manifest';
+- the expected size cost for string-heavy blocks.
+
+Arrays: we will use pcodec for numeric feature maps and zstd (or `auto`) for label and mask arrays, per docs/book/src/arrays.md. Image tiles are tracked in #1090.
 

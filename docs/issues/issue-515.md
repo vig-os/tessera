@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-02T13:55:50Z
+updated: 2026-12-03T00:04:31Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-02T23:51:08.585Z
+synced: 2026-12-04T02:50:31.353Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -25,7 +25,7 @@ This issue lists Renovate updates and detected dependencies. Read the [Dependenc
 The following updates are currently rate-limited. To force their creation now, click on a checkbox below.
 
  - [ ] <!-- unlimit-branch=renovate/actions-create-github-app-token-digest -->chore(deps): update actions/create-github-app-token digest to f418cff
- - [ ] <!-- unlimit-branch=renovate/tessera-core-digest -->fix(deps): update tessera-core digest to a3dccd0
+ - [ ] <!-- unlimit-branch=renovate/tessera-core-digest -->fix(deps): update tessera-core digest to ed72ed3
  - [ ] <!-- unlimit-branch=renovate/blake3-1.x-lockfile -->chore(deps): update rust crate blake3 to v1.8.9
  - [ ] <!-- unlimit-branch=renovate/bytes-1.x-lockfile -->chore(deps): update rust crate bytes to v1.12.2
  - [ ] <!-- unlimit-branch=renovate/clap-4.x-lockfile -->chore(deps): update rust crate clap to v4.6.10
@@ -61,6 +61,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.96
  - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.96
  - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.96
+ - [ ] <!-- unlimit-branch=renovate/pyarrow-26.x -->build(pip): update dependency pyarrow to v26
  - [ ] <!-- unlimit-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unlimit-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
  - [ ] <!-- unlimit-branch=renovate/ubuntu-26.x -->ci(actions): update dependency ubuntu to v26
@@ -70,17 +71,6 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/toml-1.x -->fix(deps): update rust crate toml to v1
  - [ ] <!-- unlimit-branch=renovate/lock-file-maintenance -->build(pip): lock file maintenance
  - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐
-
-
----
-
-> [!WARNING]
-> Renovate failed to look up the following dependencies: `Failed to look up pypi package pyarrow: no-result`.
-> 
-> Files affected: `tessera/bench/ecosystems/pyproject.toml`
-
----
-
 
 ## Open
 
@@ -285,7 +275,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `numcodecs ==0.16.5` → [Updates: `==0.17.1`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
- - `pyarrow ==24.0.0`
+ - `pyarrow ==24.0.0` → [Updates: `==26.0.1`]
  - `uproot ==5.7.4` → [Updates: `==5.7.8`]
 
 </details>
