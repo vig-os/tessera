@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-03T00:04:31Z
+updated: 2026-12-05T04:33:40Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-04T02:50:31.353Z
+synced: 2026-12-05T10:09:53.424Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -51,6 +51,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/reqwest-0.x -->fix(deps): update rust crate reqwest to 0.13
  - [ ] <!-- unlimit-branch=renovate/serde_jcs-0.x -->fix(deps): update rust crate serde_jcs to v0.4.0
  - [ ] <!-- unlimit-branch=renovate/sha2-0.x -->fix(deps): update rust crate sha2 to 0.11
+ - [ ] <!-- unlimit-branch=renovate/ssh-key-0.x -->fix(deps): update rust crate ssh-key to 0.7
  - [ ] <!-- unlimit-branch=renovate/toml-0.x -->fix(deps): update rust crate toml to 0.9
  - [ ] <!-- unlimit-branch=renovate/vortex-array-0.x -->fix(deps): update rust crate vortex-array to 0.96
  - [ ] <!-- unlimit-branch=renovate/vortex-btrblocks-0.x -->fix(deps): update rust crate vortex-btrblocks to 0.96
@@ -156,7 +157,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>tessera/crates/tessera-cli/Cargo.toml (12)</summary>
 
  - `getrandom 0.2` → [Updates: `0.4`]
- - `ssh-key 0.6`
+ - `ssh-key 0.6` → [Updates: `0.7`]
  - `tempfile 3`
  - `ndarray 0.17`
  - `datafusion 54` → [Updates: `lock file @ 54.2.0`, `56`]
