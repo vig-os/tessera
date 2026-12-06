@@ -19,8 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tessera_ingest::decode_path::{
-    classification, closure, lane_preimage, lane_roots, parse_lock, Pkg, EXCLUDED, IN_DIGEST,
-    PREIMAGE_VERSION,
+    classification, closure, lane_preimage, lane_roots, parse_lock, Pkg, LANES, PREIMAGE_VERSION,
 };
 
 fn workspace_files() -> (String, String) {
@@ -61,52 +60,54 @@ fn every_decode_path_candidate_is_classified() {
 
     let mut unclassified: BTreeSet<String> = BTreeSet::new();
     for (lane, p) in &candidates {
-        if classification(&p.name).is_none() {
+        if classification(lane, &p.name).is_none() {
             unclassified.insert(format!("  lane {lane}: {} {}", p.name, p.version));
         }
     }
     assert!(
         unclassified.is_empty(),
-        "unclassified crate(s) on an ingest decode path — each must go into `IN_DIGEST` (it can change a \
-         decoded value) or into `EXCLUDED` with the reason it cannot, in crates/tessera-ingest/src/\
+        "unclassified crate(s) on an ingest decode path — each must go into the lane's executed list (it can change a \
+         decoded value) or into the lane's exclusions with the reason it cannot, in crates/tessera-ingest/src/\
          decode_path.rs:\n{}",
         unclassified.into_iter().collect::<Vec<_>>().join("\n")
     );
 }
 
-/// Neither list may name a crate that is on no lane's path.
-///
-/// Both directions, because a stale entry rots differently in each: a stale `IN_DIGEST` name contributes
-/// nothing and a reader cannot tell it from one that simply did not resolve, while a stale `EXCLUDED` name
-/// is a decision recorded about a crate nobody depends on any more — which quietly grows the list a reviewer
-/// is supposed to be able to read.
+/// Every declaration must resolve on its own lane, exactly once, with a nonempty reason.
 #[test]
 fn neither_list_is_stale() {
     let (cargo_toml, lock) = workspace_files();
-    let reachable: BTreeSet<String> = all_candidates(&cargo_toml, &lock)
-        .into_iter()
-        .map(|(_, p)| p.name)
-        .collect();
-
-    let stale_digest: Vec<&str> = IN_DIGEST
-        .iter()
-        .copied()
-        .filter(|c| !reachable.contains(*c))
-        .collect();
-    assert!(
-        stale_digest.is_empty(),
-        "IN_DIGEST names crate(s) on no lane's decode path — drop them: {stale_digest:?}"
-    );
-
-    let stale_excluded: Vec<&str> = EXCLUDED
-        .iter()
-        .map(|(c, _)| *c)
-        .filter(|c| !reachable.contains(*c))
-        .collect();
-    assert!(
-        stale_excluded.is_empty(),
-        "EXCLUDED names crate(s) on no lane's decode path — drop them: {stale_excluded:?}"
-    );
+    let candidates = all_candidates(&cargo_toml, &lock);
+    assert_eq!(LANES.len(), lane_roots(&cargo_toml).len());
+    for declaration in LANES {
+        let reachable: BTreeSet<&str> = candidates
+            .iter()
+            .filter(|(lane, _)| lane == declaration.lane)
+            .map(|(_, p)| p.name.as_str())
+            .collect();
+        let mut seen = BTreeSet::new();
+        for name in declaration
+            .executed
+            .split_whitespace()
+            .chain(declaration.excluded.split_whitespace())
+        {
+            assert!(
+                reachable.contains(name),
+                "{}: stale {name}",
+                declaration.lane
+            );
+            assert!(
+                seen.insert(name),
+                "{}: conflicting {name}",
+                declaration.lane
+            );
+            assert!(
+                classification(declaration.lane, name).is_some_and(|r| !r.is_empty()),
+                "{}: missing reason for {name}",
+                declaration.lane
+            );
+        }
+    }
 }
 
 /// A crate resolving at **two versions** on one decode path must contribute **two pins**.
@@ -120,10 +121,10 @@ fn a_crate_at_two_versions_contributes_two_pins() {
     let (cargo_toml, lock) = workspace_files();
     let pkgs = parse_lock(&lock);
     for (lane, roots) in lane_roots(&cargo_toml) {
-        let preimage = lane_preimage(&lock, &roots).expect("a lane pre-image");
+        let preimage = lane_preimage(&lock, &lane, &roots).expect("a lane pre-image");
         let mut versions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for p in closure(&pkgs, &roots) {
-            if IN_DIGEST.contains(&p.name.as_str()) {
+            if classification(&lane, &p.name) == Some("in the digest") {
                 versions
                     .entry(p.name.clone())
                     .or_default()
@@ -162,7 +163,7 @@ name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 "#;
-    let p = lane_preimage(TWO, &["csv".to_string()]).expect("pre-image");
+    let p = lane_preimage(TWO, "parquet", &["csv".to_string()]).expect("pre-image");
     assert!(p.contains("base64=0.21.7"), "{p}");
     assert!(p.contains("base64=0.22.1"), "both versions are pinned: {p}");
 }
@@ -177,7 +178,9 @@ fn no_in_digest_package_is_a_path_dependency() {
     let (cargo_toml, lock) = workspace_files();
     let offenders: Vec<String> = all_candidates(&cargo_toml, &lock)
         .into_iter()
-        .filter(|(_, p)| IN_DIGEST.contains(&p.name.as_str()) && p.source.is_none())
+        .filter(|(lane, p)| {
+            classification(lane, &p.name) == Some("in the digest") && p.source.is_none()
+        })
         .map(|(lane, p)| format!("  lane {lane}: {} {}", p.name, p.version))
         .collect();
     assert!(
@@ -241,8 +244,8 @@ fn every_lane_preimage_is_versioned_distinct_and_sorted() {
     let (cargo_toml, lock) = workspace_files();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for (lane, roots) in lane_roots(&cargo_toml) {
-        let p =
-            lane_preimage(&lock, &roots).unwrap_or_else(|| panic!("lane {lane} has no pre-image"));
+        let p = lane_preimage(&lock, &lane, &roots)
+            .unwrap_or_else(|| panic!("lane {lane} has no pre-image"));
         let body = p
             .strip_prefix(&format!("{PREIMAGE_VERSION};pins="))
             .unwrap_or_else(|| {
@@ -270,7 +273,7 @@ fn source_distinguishes_a_fork_and_a_private_registry_at_the_same_version() {
     fn one(source: &str) -> String {
         let lock =
             format!("\n[[package]]\nname = \"csv\"\nversion = \"1.4.0\"\nsource = \"{source}\"\n");
-        lane_preimage(&lock, &["csv".to_string()]).expect("pre-image")
+        lane_preimage(&lock, "csv", &["csv".to_string()]).expect("pre-image")
     }
     let crates_io = one("registry+https://github.com/rust-lang/crates.io-index");
     let private = one("registry+https://internal.example/index");
@@ -287,4 +290,54 @@ fn source_distinguishes_a_fork_and_a_private_registry_at_the_same_version() {
         3,
         "same version, three different decoders — none may hash alike"
     );
+}
+
+/// Frozen before the refactor: feature selection cannot change any existing v2 bytes.
+#[test]
+fn existing_lane_preimages_and_decoder_digests_match_goldens() {
+    let (cargo_toml, lock) = workspace_files();
+    let goldens = include_str!("fixtures/decoder-preimages.txt");
+    let corpus: serde_json::Value =
+        serde_json::from_str(include_str!("../../../corpus/ingest-corpus.json")).unwrap();
+    for (lane, roots) in lane_roots(&cargo_toml) {
+        let expected = goldens
+            .lines()
+            .find_map(|line| {
+                let (name, preimage) = line.split_once('\t')?;
+                (name == lane).then_some(preimage)
+            })
+            .expect("existing lane golden");
+        let actual = lane_preimage(&lock, &lane, &roots).expect("pre-image");
+        assert_eq!(actual, expected, "{lane}: pre-image moved");
+        let digest = tessera_core::hash::digest(actual.as_bytes());
+        let decoder_name = match lane.as_str() {
+            "arrow" => "arrow-rs/arrow-ipc",
+            "csv" => "rust-csv",
+            "npz" => "tessera/npz",
+            "parquet" => "arrow-rs/parquet",
+            _ => panic!("new lane requires a golden: {lane}"),
+        };
+        let matching: Vec<_> = corpus["fixtures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["ingest_decoder"]["name"] == decoder_name)
+            .collect();
+        assert!(!matching.is_empty(), "{lane}: no corpus decoder goldens");
+        for fixture in matching {
+            assert_eq!(fixture["ingest_decoder"]["features"], digest, "{lane}");
+        }
+    }
+}
+
+/// A decision belongs only to its named lane; unknown candidates never inherit a bucket.
+#[test]
+fn classifications_are_lane_local_and_unknowns_are_unclassified() {
+    assert_eq!(classification("csv", "zip"), None);
+    assert_eq!(classification("npz", "zip"), Some("in the digest"));
+    assert_eq!(classification("csv", "serde_json"), None);
+    for lane in LANES {
+        assert_eq!(classification(lane.lane, "new-decoder"), None);
+    }
+    assert_eq!(classification("new-lane", "csv"), None);
 }

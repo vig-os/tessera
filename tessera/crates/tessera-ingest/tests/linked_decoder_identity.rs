@@ -82,7 +82,7 @@ fn every_sealed_decoder_triple_matches_this_checkouts_resolution() {
             .find(|(l, _)| l == lane)
             .unwrap_or_else(|| panic!("lane {lane} declared in Cargo.toml"))
             .1;
-        let want_preimage = lane_preimage(&lock, roots).expect("a third-party lane has pins");
+        let want_preimage = lane_preimage(&lock, lane, roots).expect("a third-party lane has pins");
         assert_eq!(
             d.feature_preimage(),
             Some(want_preimage.as_str()),
