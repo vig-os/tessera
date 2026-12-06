@@ -1,8 +1,8 @@
 # ADR-0070 — Global atomic cuts for keyed collection queries
 
-Status: **Proposed** (2026-12-01). Companion to [ADR-0069](0069-keyed-collection-provider.md), under
+Status: **Accepted** (2026-12-06). Companion to [ADR-0069](0069-keyed-collection-provider.md), under
 [#944](https://github.com/vig-os/tessera/issues/944). The owner's **global atomic cut** requirement is binding
-(2026-12-01); this proposed protocol implements it. Extends ADR-0067's repository ref CAS and ADR-0069 D1's
+(2026-12-01); this accepted protocol implements it. Extends ADR-0067's repository ref CAS and ADR-0069 D1's
 GC lease. Coordinates #905's commit record, #910's snapshots and #781's sealed generations. Design only.
 
 ## Context and boundaries
@@ -15,8 +15,11 @@ A lease that prevents gc does not provide either property.
 **One repository is one commit domain.** Every independent writer and every queried collection in it participates
 in the protocol below. Separate processes may prepare concurrently; publication is serialized by one Tessera
 coordinator. A statement has one domain and one atomic cut, never a vector of independently admitted cuts.
-Cross-repository/domain joins are refused with `DifferentCommitDomains` before execution, not approximated.
-Whether the owner needs a domain spanning separately administered repositories is an explicit open question below.
+Cross-domain queries and commits return `DifferentCommitDomains` before execution or preparation, including
+joins, subqueries, table functions and multi-collection mutations. No journal append, ref change or partial
+result is allowed. Resolve the complete read/write set and validate its authority before acquiring a cut or
+registering/preparing a request; copied UUIDs do not establish shared authority. Cross-repository atomicity is
+out of scope and deferred to the distributed path #288 (owner decision, 2026-12-06).
 
 The domain orders publication; it does not merge row contents, invent branches, change #781's operation semantics
 or replace ADR-0067's sealed version/history DAG. Global snapshot consistency is not an implicit promise of
@@ -369,7 +372,7 @@ remains a required measurement on reference storage; this ADR does not claim to 
 | Durable cut-root ref per small commit | Rejected; adds per-commit object/ref syncs to #905's row path |
 | Read journal end without coordinator | Rejected; complete bytes can precede sync and publication |
 | Independent writer timestamps | Rejected; clocks and asynchronous durable prefixes do not define a commit point |
-| Distributed consensus / cross-repository two-phase commit | Not selected; unnecessary for one local fenced domain |
+| cross-repository cut now (distributed consensus in this ADR) | Rejected by owner, 2026-12-06; deferred to #288 |
 | Fail over on elapsed-time lease expiry | Rejected; can leave two live publishers; OS fence is the authority |
 | Keep layout-2/3 live-ref semantics as a fallback | Rejected; creates two authorities and weakens the owner's cut |
 
@@ -396,7 +399,7 @@ behavior is claimed implemented by these ADRs. Use deterministic gates and a sim
 | Lease lifetime | Old cuts survive forget/flush/rotation; gc busy until released; new preparations refuse |
 | Restart/fencing | Second coordinator refused; stale incarnation cannot publish; old retained cut never changes |
 | Read-only | Live read-only client writes nothing; clean frozen mode works; dirty offline mode refuses |
-| Different domains | Cross-domain statement refuses before returning rows; never chooses separate watermarks |
+| `DifferentCommitDomains` | Typed precondition refusal for cross-domain queries/commits; no rows or mutation |
 | Bounded implementation | Catalog/replay spill accounted; no manager acquisition or new spill inside writer lock |
 
 The sync-error fixture appends client request 7 completely, injects EIO at sync, and observes
@@ -432,12 +435,12 @@ Subsequent steps may be separate PRs; global-cut query admission ships only afte
 |---|---|---|---|
 | P1 | Domain identity, layout 4 and stable coordinator fence, strict open tests | ADR-0069 steps 1–3 | 300 |
 | P2 | Framed domain record, sequence/length/hash validation and corruption tests | P1; #905 encoding | 400 |
-| P3 | Authoritative lineage catalog and typed CAS/preconditions, no file bypass | P2; ADR-0067 CAS | 400 |
+| P3 | Catalog/CAS, no file bypass; cross-domain commit refusal/tests | P2; ADR-0067 CAS | 400 |
 | P4 | Durable publication/abort lookup, client state and fatal-exit tests | P3; #905 | 400 |
 | P5 | Prepared catalog publication and memory reservation/replay fence | P4; ADR-0071 S1–S7 | 350 |
 | P6 | Fresh-inode recovery, torn tails, segment rotation and EIO/crash seams | P4–P5 | 400 |
 | P7 | Atomic checkpoint pointer and layout-4 ref projections | P6 | 400 |
-| P8 | Token schema, admission/read linearization and dependency tests | P5–P7 | 350 |
+| P8 | Token/read linearization/dependencies; cross-domain query refusal/tests | P5–P7 | 350 |
 | P9 | Tessera-owned committed memory/source adapter, accounted lifetimes | P8; #910; ADR-0071 S1–S4 | 400 |
 | P10 | Flush CAS/coverage transaction and later-suffix preservation | P9; #781 | 400 |
 | P11 | Drain intent, guarded gc, checkpoint-based journal trim and tests | P7, P10 | 400 |
@@ -452,11 +455,19 @@ layout-4 implementation can keep the layout-3 changes private until P1–P7 land
 to be created or converted. P15's measurement commands and results belong in the performance book, not invented
 in this design-only change.
 
+## Owner decision (2026-12-06)
+
+ADR-0070 covers **one fenced domain**: one coordinator, sequencer and journal per repository/fenced domain.
+Cross-domain queries and commits return `DifferentCommitDomains`; this is a precondition refusal, not an
+outcome-unknown result. Cross-repository atomicity is out of scope and deferred to the distributed path #288.
+Collections requiring one atomic cut must reside in the same domain. This limits dataset placement and query
+composition; independent writers within that domain remain covered by the complete protocol.
+
+P3 implements and tests cross-domain commit refusal before request preparation or journal/ref mutation. P8
+implements and tests query refusal before cut acquisition or execution, including nested dependencies and
+copies with matching UUIDs but separate authorities. Assert zero journal/ref changes and zero returned rows.
+Both fit their existing 400/350-line caps; the three-ADR plan remains 52 steps (19 + 16 + 17).
+
 ## Open questions for the owner
 
-- **Must a global cut span separately administered repositories?** Recommend one fenced repository/domain for
-  the first implementation, placing all collections that must be joined in it. Cost: cross-domain queries refuse;
-  callers cannot split one atomic dataset across independent stores. Supporting that scope needs a durable
-  distributed commit/read-index and failure-availability policy under #288, not per-repository token composition.
-  Independent writers within the chosen domain are fully covered by this protocol; this is a scope question
-  beyond that requirement, not permission to weaken it silently.
+None; the cross-repository scope question is decided above.

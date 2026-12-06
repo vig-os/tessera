@@ -1,9 +1,11 @@
 # ADR-0071 — Query memory defaults and verified spill
 
-Status: **Proposed** (2026-12-01). Companion to [ADR-0069](0069-keyed-collection-provider.md) and
+Status: **Accepted** (2026-12-06). Companion to [ADR-0069](0069-keyed-collection-provider.md) and
 [ADR-0070](0070-global-atomic-query-cuts.md), under [#944](https://github.com/vig-os/tessera/issues/944).
-The owner's **built-in defaults plus disk spill** decision is binding (2026-12-01); the mechanisms and initial
-numbers below are proposed. Extends ADR-0062 §3's scan contract rather than claiming a whole-process RSS bound.
+The owner's **built-in defaults plus disk spill** decision is binding (2026-12-01); the mechanisms below are
+accepted; initial
+numbers remain unmeasured defaults requiring S16 validation. Extends ADR-0062 §3's scan contract rather than
+claiming a whole-process RSS bound.
 Design only; no performance or corruption-injection results have been measured for this design.
 
 ## Context and contract
@@ -207,7 +209,7 @@ The current format cannot distinguish deliberate Public classification from defa
 omits Public on serialization (`tessera-core/src/block/table.rs:304`), while `FieldSpec::new` defaults to Public
 and the field is serialized (`tessera-core/src/schema.rs:130–131`, `:181`). Source citations checked against
 `origin/dev` `a3dccd0f` (2026-12-02). The owner rejected classification-dependent spill safety on that basis.
-The ADR-0040 format question is tracked separately by the architect; this proposal adds no declared-tier marker,
+The ADR-0040 format question is tracked by #1088; this ADR adds no declared-tier marker,
 format change or classification migration. Classification remains relevant to ADR-0040's other policies.
 
 Use an audited XChaCha20-Poly1305 AEAD implementation, separate from product age envelopes. Generate one 256-bit
@@ -351,8 +353,9 @@ an external DataFusion session without the contract is refused before scanning, 
 host-native aggregates are deterministic. S13 replaces/rejects native aggregate plans accordingly:
 no default float SUM/AVG/MIN/MAX partial reducer is allowed to escape through a different physical plan. Other floating
 aggregates/UDAFs need an explicitly deterministic adapter or refuse at admission in every budget mode. The
-2176-bit state, counts, flags and merge buffers are charged and inherit input sensitivity. This adds CPU/state
-cost per group; no performance number is claimed. Conformance uses `[1e16, 1, -1e16]` (SUM 1, AVG rounded 1/3),
+2176-bit state, counts, flags and merge buffers are charged; their spill is encrypted regardless of tier.
+Sensitivity propagation applies only to ADR-0040's other policies. This adds CPU/state cost per group; no
+performance number is claimed. Conformance uses `[1e16, 1, -1e16]` (SUM 1, AVG rounded 1/3),
 NULLs, subnormals, +/-infinity, NaN, signed zero and overflow, across no-spill/forced-spill and 1/2/8 partitions.
 
 DataFusion's own unverified spill path cannot remain an escape hatch for supported operators. The adapter must

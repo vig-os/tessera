@@ -1,13 +1,14 @@
 # ADR-0069 — One provider for a keyed collection
 
-Status: **Proposed** (2026-11-30). Design only for [#944](https://github.com/vig-os/tessera/issues/944),
+Status: **Accepted** (2026-12-06). Design only for [#944](https://github.com/vig-os/tessera/issues/944),
 including its caller-delta comment; [#945](https://github.com/vig-os/tessera/issues/945) indexes the kit's requests.
 Extends [ADR-0062](0062-streaming-table-provider.md) §§3, 4 and 6. Uses
 [ADR-0067](0067-collection-refs-version-edge-and-gc-through-members.md) for typed refs, collection versions,
 member closure, pins and history. Owner decisions of 2026-12-01 require Tessera-owned committed memory,
 a global atomic cut and defaults plus spill; companion [ADR-0070](0070-global-atomic-query-cuts.md) and
-[ADR-0071](0071-query-memory-and-verified-spill.md) define their protocols. The ADRs remain Proposed; the owner's
-requirements do not accept every proposed mechanism or kit's acquisition ADRs by implication.
+[ADR-0071](0071-query-memory-and-verified-spill.md) define their protocols. The owner accepted all three ADRs
+on 2026-12-06; this does not accept the kit's
+acquisition ADRs by implication.
 
 ## Context and scope
 
@@ -236,9 +237,9 @@ same function configuration. This includes text statistics, embeddings and graph
 Cache correction or explicit refusal follows D3. Sealed-member key pruning still applies; adding an overlay is not
 permission to scan every sealed payload. Caller deltas use ADR-0071's built-in memory, spill-byte and file quotas; a
 caller need not provide caps. ADR-0071 encrypts all spill regardless of classification or field definitions,
-without tier lookup or classification admission refusal (owner decision, 2026-12-02). Their immutable batches may be
-streamed into verified private runs before
-execution to release retained memory. Account whole backing allocations, not just Arrow slices. Memory pressure
+without tier lookup or classification admission refusal (owner decision, 2026-12-02). Caller-delta batches may be
+streamed into verified private runs before execution to release retained memory. Account whole backing
+allocations, not just Arrow slices. Memory pressure
 triggers spill; disk/quota/I/O or an indivisible unspillable value gives an explicit error, never truncation. Caller
 deltas are labelled hypothetical changes on top of the one committed cut.
 
@@ -438,4 +439,4 @@ sub-issues or turn design acceptance into completed feature acceptance.
   verification and crash cleanup. Its numerical defaults are proposed and unmeasured, with a measurement step.
 
 The three former owner questions are decided above. The query-shape API remains D4's explicit SQL patterns.
-Any further scope question discovered by a companion is listed in that companion, with recommendation and cost.
+ADR-0070 records the owner's 2026-12-06 decision limiting each cut to one fenced repository/domain.
