@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-core-v0.1.0-alpha.8...tessera-core-v0.1.0-alpha.9) - 2026-12-06
+
+### Added
+
+- *(core)* stored-level geometry resolver (ADR-0068 step 2)
+- *(core)* planar spatial binding for interleaved-channel arrays
+
+### Fixed
+
+- *(core)* harden stored-level geometry API and refusal proofs
+- typed errors for unstored lineage targets and missing fork tokens
+
+### Other
+
+- *(core)* clarify spatial tolerance and Rust API break
+
 ## [0.1.0-alpha.8](https://github.com/vig-os/tessera/compare/tessera-core-v0.1.0-alpha.7...tessera-core-v0.1.0-alpha.8) - 2026-11-27
 
 ### Added
