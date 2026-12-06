@@ -208,6 +208,7 @@ impl ProductBuilder {
     /// [`crate::Error::FieldValue`] named `metadata.<id>`. An embedded schema this build cannot read
     /// is refused with [`crate::Error::Invalid`], or [`crate::Error::NewerFormatFields`] for a rule
     /// it doesn't model (ADR-0060 §2.2).
+    /// Schema-declared pyramid constraints are checked before sealing; source resolution is not performed.
     pub fn seal(mut self) -> crate::Result<Manifest> {
         crate::block::check_unique_names(self.refs.iter().map(|r| &r.name))?;
         crate::block::check_leaf_rule(self.refs.iter().map(|r| &r.name))?;
@@ -233,6 +234,9 @@ impl ProductBuilder {
         // door can seal a value its own schema refuses. A schema this build can't read, or one with
         // a rule it doesn't model, is refused (ADR-0060 §2.2): sealing against it would ignore a rule.
         if let Some(schema) = crate::schema::declared_schema(&self.manifest)? {
+            if let Some(contract) = &schema.pyramid {
+                contract.check(&self.manifest)?;
+            }
             schema.check_definition()?;
             schema.check_metadata(&self.manifest.metadata)?;
         }

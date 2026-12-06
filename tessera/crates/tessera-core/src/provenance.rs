@@ -966,6 +966,7 @@ mod tests {
             requires_generation: false,
             tables: Default::default(),
             arrays: Default::default(),
+            pyramid: None,
         };
 
         inherit_identity(&mut child, &parent, &schema);

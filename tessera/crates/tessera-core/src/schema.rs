@@ -23,11 +23,13 @@ use crate::field_path::FieldPath;
 use crate::manifest::Manifest;
 
 pub mod contract;
+pub mod pyramid;
 pub mod rules;
 pub use contract::{
     ArrayContract, ColumnReference, ContractViolation, ReferenceScope, ReferenceTarget,
     TableContract, TableOrder,
 };
+pub use pyramid::{PyramidContract, SampleModel};
 pub use rules::{Encoding, FieldDefinitionViolation, FieldValueViolation};
 
 /// Schema-driven **sensitivity tier** for a metadata field (ADR-0040 §1 — the spike that
@@ -333,6 +335,9 @@ pub struct ProductSchema {
     /// [`Self::check_array`]. Skipped when empty, as [`Self::tables`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arrays: BTreeMap<String, ArrayContract>,
+    /// Optional planar pyramid, source-edge and recipe constraints (ADR-0068).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pyramid: Option<PyramidContract>,
 }
 
 impl ProductSchema {
@@ -347,6 +352,7 @@ impl ProductSchema {
         "requires_generation",
         "tables",
         "arrays",
+        "pyramid",
     ];
 
     /// Validate a manifest against this schema: the schema's own field declarations must follow the
@@ -356,8 +362,12 @@ impl ProductSchema {
     ///
     /// # Errors
     /// [`crate::Error::SchemaField`] or [`crate::Error::FieldValue`] from the two checks, else a
-    /// typed [`crate::Error::Invalid`] naming the first violation.
+    /// typed [`crate::Error::Invalid`] naming the first violation. Pyramid declarations also return
+    /// [`crate::Error::PyramidContract`], [`crate::Error::LevelGeometry`] or [`crate::Error::SpatialBinding`].
     pub fn validate(&self, m: &Manifest) -> crate::Result<()> {
+        if let Some(contract) = &self.pyramid {
+            contract.check(m)?;
+        }
         self.check_definition()?;
         self.check_metadata(&m.metadata)?;
         for req in &self.blocks {
@@ -803,6 +813,7 @@ fn schema(product: &str, version: &str, description: &str) -> ProductSchema {
         requires_generation: false,
         tables: BTreeMap::new(),
         arrays: BTreeMap::new(),
+        pyramid: None,
     }
 }
 
@@ -1329,6 +1340,11 @@ mod tests {
             requires_generation: true,
             tables: BTreeMap::from([("events".to_string(), table)]),
             arrays: BTreeMap::from([("map".to_string(), array)]),
+            pyramid: serde_json::from_str::<ProductSchema>(include_str!(
+                "../tests/fixtures/pyramid-contract.json"
+            ))
+            .unwrap()
+            .pyramid,
         };
         let v = schema.to_value().unwrap();
         let t = &v["tables"]["events"];
