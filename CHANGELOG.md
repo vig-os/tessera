@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Nix flake builds on aarch64-darwin (#1053).
+
 ### Security
 
 ## [0.1.0-alpha.8] - 2026-11-27

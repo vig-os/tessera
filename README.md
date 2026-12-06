@@ -71,6 +71,10 @@ nix profile install github:vig-os/tessera                 # put `tessera` on PAT
 
 The flake also exposes `tessera-lean`, built without HDF5.
 
+The Nix package and development shell support Linux and Apple Silicon (`aarch64-darwin`).
+Intel macOS (`x86_64-darwin`) is unsupported by the pinned nixpkgs; see
+[#545](https://github.com/vig-os/tessera/issues/545).
+
 **5. Nix dev shell (contributors)** — pins the whole toolchain + native deps (hdf5/zstd/…):
 
 ```bash
