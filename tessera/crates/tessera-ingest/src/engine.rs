@@ -13,8 +13,8 @@
 //!      the `ingested_via_spec` edge. The `manifest_hash` on a `derived_from` edge is exactly what
 //!      [`tessera_core::provenance::verify_chain`] checks.
 //!    - dispatches on the format-tagged variant ([`crate::spec::FormatOptions`]) to the
-//!      extended ingest builders ([`crate::dicom::to_recon_product`] / [`crate::nifti`] /
-//!      [`crate::raw`] / [`crate::ge_hdf5`]).
+//!      extended ingest builders (`crate::dicom::to_recon_product` / [`crate::nifti`] /
+//!      [`crate::raw`] / `crate::ge_hdf5`).
 //!    - writes the sealed product to `<out_dir>/<member-id>.tsra` (via `tessera_io::pack` or the
 //!      streaming `_to_file` for the hdf-compound stream path).
 //!    - records `(name → (id, manifest_hash))` so children can reference this product.
@@ -32,15 +32,18 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use tessera_core::block::BlockName;
-use tessera_core::collection::{
-    member_filename, sanitize_reference, CollectionBuilder, MemberKind,
-};
+#[cfg(feature = "hdf5")]
+use tessera_core::collection::sanitize_reference;
+use tessera_core::collection::{member_filename, CollectionBuilder, MemberKind};
 use tessera_core::manifest::Manifest;
 use tessera_core::provenance::Source;
 use tessera_core::{Error, Result};
-use tessera_io::{pack, pack_streaming_verified, stamp_ingest_provenance, ProvenanceOptions};
+use tessera_io::pack_streaming_verified;
+use tessera_io::{pack, stamp_ingest_provenance, ProvenanceOptions};
 
-use crate::spec::{spec_hash, validate, FormatOptions, IngestSpec, StreamingMode};
+#[cfg(feature = "hdf5")]
+use crate::spec::StreamingMode;
+use crate::spec::{spec_hash, validate, FormatOptions, IngestSpec};
 
 /// The provenance-edge role tag the engine uses to record "this product was produced by running
 /// spec X". One per member, pinned to the spec's `content_hash` (`blake3` over canonical-JSON of
@@ -51,6 +54,7 @@ pub const SPEC_PROVENANCE_ROLE: &str = "ingested_via_spec";
 /// embedded on this path (#269 leak fix — [`without_raw_header`]), but the curated `identifying`-tier
 /// fields (patient pseudonym, study/series UIDs) are still sealed in the clear. Non-silent so an
 /// operator can't ship identifiable data by forgetting a flag.
+#[cfg(feature = "dicom")]
 fn warn_dicom_not_deidentified() {
     tracing::warn!(
         target: "tessera::ingest",
@@ -90,6 +94,12 @@ pub fn run(
     // whose whole point is to refuse at the door — an operator who is told "this spec cannot run"
     // should not then find an output directory suggesting it partly did.
     validate(spec)?;
+    for product in &spec.products {
+        let backend = crate::backends::backend_name(&product.options);
+        if !crate::backends::BACKENDS_ENABLED.contains(&backend) {
+            return Err(Error::BackendNotCompiled(backend));
+        }
+    }
     // Atomicity (#302): the engine writes each member `.tsra` as it goes, so a failure on member N
     // used to leave members 0..N orphaned in `out_dir` with NO `collection.json` — a half-written
     // collection indistinguishable from a complete one. Fix: run the whole spec into a private
@@ -335,8 +345,8 @@ fn dispatch(
     p: &crate::spec::ProductSpec,
     extra_sources: &[Source],
     out_dir: &Path,
-    cfg: &tessera_io::WriteConfig,
-    stream_threshold: u64,
+    _cfg: &tessera_io::WriteConfig,
+    _stream_threshold: u64,
     timestamp: &str,
     parents: &[&Manifest],
 ) -> Result<(Manifest, ())> {
@@ -384,6 +394,9 @@ fn dispatch(
             let m = seal_to_tsra(m, &payloads, out_dir, p, parents, timestamp.as_str())?;
             Ok((m, ()))
         }
+        #[cfg(not(feature = "dicom"))]
+        FormatOptions::Dicom { .. } => Err(Error::BackendNotCompiled("dicom")),
+        #[cfg(feature = "dicom")]
         FormatOptions::Dicom {
             input,
             deidentify,
@@ -418,6 +431,9 @@ fn dispatch(
             attach_identity_envelope(out_dir, &m, identity.as_ref(), &recips)?;
             Ok((m, ()))
         }
+        #[cfg(not(feature = "dicom"))]
+        FormatOptions::DicomSeries { .. } => Err(Error::BackendNotCompiled("dicom-series")),
+        #[cfg(feature = "dicom")]
         FormatOptions::DicomSeries {
             inputs,
             deidentify,
@@ -618,6 +634,9 @@ fn dispatch(
                 )))
             }
         }
+        #[cfg(not(feature = "hdf5"))]
+        FormatOptions::HdfCompound { .. } => Err(Error::BackendNotCompiled("hdf-compound")),
+        #[cfg(feature = "hdf5")]
         FormatOptions::HdfCompound {
             input,
             dataset,
@@ -630,7 +649,7 @@ fn dispatch(
             // The opt-in GEDDF quantize/annotate transform (#310) operates on the whole in-memory
             // table, so it forces the batch path (the streaming slab writer has no transform seam yet).
             let should_stream =
-                !*quantize && resolve_streaming(*streaming, input, dataset, stream_threshold)?;
+                !*quantize && resolve_streaming(*streaming, input, dataset, _stream_threshold)?;
             if should_stream {
                 // Stream straight to disk — the bounded-memory + multi-block path. The output path
                 // is computed BEFORE the seal because the streaming writer writes the .tsra
@@ -659,7 +678,7 @@ fn dispatch(
                     *slab_rows,
                     &stage,
                     &tmp_out,
-                    cfg,
+                    _cfg,
                     block_prefix,
                     row_index,
                     label,
@@ -1058,6 +1077,7 @@ fn one_byte_delimiter(d: &str) -> Result<u8> {
 /// Resolve the streaming mode for an `hdf-compound` product: `auto` measures
 /// `rows × row_bytes` via [`crate::ge_hdf5::compound_columns`] + the dataset shape; explicit
 /// overrides bypass the measurement.
+#[cfg(feature = "hdf5")]
 fn resolve_streaming(
     mode: StreamingMode,
     input: &Path,
@@ -1086,6 +1106,7 @@ fn resolve_streaming(
 }
 
 /// Open the HDF5 file, read the row count of `dataset`, close. Cheap (no payload bytes touched).
+#[cfg(feature = "hdf5")]
 fn hdf_compound_rows(input: &Path, dataset: &str) -> Result<u64> {
     use hdf5_metno as hdf5;
     let file = hdf5::File::open(input).map_err(|e| {
@@ -1126,6 +1147,7 @@ fn seal_to_tsra(
 /// Parse the crypto-shred recipient list (ADR-0047) — `age` public-key strings from the spec /
 /// `--recipient` — into typed recipients. An empty list means "not crypto-shred" (the common case),
 /// so this returns an empty `Vec` without error; a malformed key is a hard, typed error.
+#[cfg(feature = "dicom")]
 fn parse_recipients(recipients: &[String]) -> Result<Vec<age::x25519::Recipient>> {
     recipients
         .iter()
@@ -1137,6 +1159,7 @@ fn parse_recipients(recipients: &[String]) -> Result<Vec<age::x25519::Recipient>
 /// full DICOM header so it is **never** embedded into `extra["dicom_header"]` of a shareable, sealed
 /// product. Identifying material lands in a shared product only via the encrypted crypto-shred
 /// envelope (ADR-0047) or a deliberate de-id — never as a raw plaintext header (user decision).
+#[cfg(feature = "dicom")]
 fn without_raw_header(mut img: crate::dicom::DicomImage) -> crate::dicom::DicomImage {
     img.header_json = serde_json::Value::Null;
     img
@@ -1147,6 +1170,7 @@ fn without_raw_header(mut img: crate::dicom::DicomImage) -> crate::dicom::DicomI
 /// `aux/identity/identity.age` (outside the seal, so `id`/`content_hash`/`manifest_hash` are
 /// unchanged — a crypto-shred product and a plain de-id product share all three). A no-op when there
 /// is no identity to attach (the non-crypto-shred paths pass `None`).
+#[cfg(feature = "dicom")]
 fn attach_identity_envelope(
     out_dir: &Path,
     m: &Manifest,
@@ -1194,6 +1218,7 @@ fn seal_streaming_to_tsra(
 /// seal (not via [`apply_spec_metadata`]), so it needs the inherited fields up-front rather than a
 /// post-build `inherit_identity_from`. Schema-driven — the engine holds no field list; the first
 /// parent carrying a field wins. (`study` is a manifest field carried by the spec, not returned here.)
+#[cfg(feature = "hdf5")]
 fn inherited_metadata(parents: &[&Manifest], product: &str) -> BTreeMap<String, serde_json::Value> {
     let mut out = BTreeMap::new();
     let registry = tessera_core::SchemaRegistry::builtin();
@@ -1262,11 +1287,64 @@ pub use crate::spec::parse as parse_spec;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "hdf5")]
     use hdf5_metno as hdf5;
+    #[cfg(feature = "hdf5")]
     use hdf5_metno::H5Type;
+    #[cfg(any(feature = "hdf5", feature = "npy"))]
     use std::path::PathBuf;
 
+    #[cfg(any(feature = "hdf5", feature = "npy"))]
     const TS: &str = "2024-01-01T00:00:00Z";
+
+    #[cfg(not(all(feature = "dicom", feature = "hdf5")))]
+    #[test]
+    fn disabled_vendor_backends_parse_but_fail_before_creating_output() {
+        for (backend, schema, input, enabled) in [
+            (
+                "dicom",
+                "recon",
+                "input = 'absent.dcm'",
+                cfg!(feature = "dicom"),
+            ),
+            (
+                "dicom-series",
+                "recon",
+                "inputs = ['absent.dcm']",
+                cfg!(feature = "dicom"),
+            ),
+            (
+                "hdf-compound",
+                "listmode",
+                "input = 'absent.h5'\ndataset = 'events_2p'",
+                cfg!(feature = "hdf5"),
+            ),
+        ] {
+            if enabled {
+                continue;
+            }
+            let text = format!(
+                "[collection]\nname = 'off'\ntimestamp = '2024-01-01T00:00:00Z'\n\n\
+                 [[product]]\nname = 'off'\nrole = 'raw'\nschema = '{schema}'\nformat = '{backend}'\n{input}\n"
+            );
+            let spec = crate::spec::parse_str(&text).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let out = dir.path().join("out");
+            let err = run(
+                &spec,
+                Path::new("inline"),
+                &out,
+                &tessera_io::WriteConfig::for_system().workers(1),
+                1,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, Error::BackendNotCompiled(name) if name == backend),
+                "{err}"
+            );
+            assert!(!out.exists(), "disabled decoder created output");
+        }
+    }
 
     /// A `.npy` spec may declare `schema = "table"` — `spec::check_no_schema_laundering` permits it
     /// because a NumPy **structured** dtype genuinely is a table and an operator cannot know their own
@@ -1343,6 +1421,7 @@ input = "{}"
     // reads through `crate::ge_hdf5::read_compound` (generic, no per-record struct).
     #[repr(C)]
     #[derive(H5Type, Clone, Copy)]
+    #[cfg(feature = "hdf5")]
     struct Rec2p {
         ms: u32,
         en: [f32; 2],
@@ -1351,6 +1430,7 @@ input = "{}"
         vtx: [f32; 3],
     }
 
+    #[cfg(feature = "hdf5")]
     fn write_synth_2p(path: &std::path::Path, n: usize, dataset: &str) {
         let recs: Vec<Rec2p> = (0..n)
             .map(|k| Rec2p {
@@ -1371,6 +1451,7 @@ input = "{}"
     }
 
     /// Write a tiny `.toml` spec with two `hdf-compound` products + a derived_from edge.
+    #[cfg(feature = "hdf5")]
     fn write_spec(spec_path: &std::path::Path, h5_a: &std::path::Path, h5_b: &std::path::Path) {
         // The spec's `name` + `timestamp` are deterministic — re-runs must reproduce identity.
         let s = format!(
@@ -1407,6 +1488,7 @@ streaming = "batch"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn failed_member_leaves_no_orphans_or_partial_collection() {
         // Atomicity (#302): a mid-run failure must leave `out_dir` with NO orphaned `.tsra`, NO
         // partial `collection.json`, and no leftover staging dir.
@@ -1475,6 +1557,7 @@ streaming = "batch"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn run_synthetic_spec_seals_a_collection_chain_verifies_and_is_deterministic() {
         let dir = tempfile::tempdir().unwrap();
         let h5_a = dir.path().join("a.h5");
@@ -1597,6 +1680,7 @@ streaming = "batch"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn streaming_auto_above_threshold_takes_the_stream_path() {
         // Threshold of 1 byte forces 'auto' to pick streaming. Path equivalence with the batch
         // path is proven by the existing ge_hdf5 byte-identical test
@@ -1640,6 +1724,7 @@ streaming = "auto"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn spec_product_metadata_is_applied_and_overrides_defaults() {
         // A listmode product defaults coincidence_mode to "prompt-coincidence"; the spec's
         // [product.metadata] must OVERRIDE that and add arbitrary fields — on BOTH the batch and the
@@ -1723,6 +1808,7 @@ metadata = {{ coincidence_mode = "singles", site = "anvil" }}
     /// the batch raw records one, and so does the streamed derived (#416: the streaming path used to
     /// drop them silently).
     #[test]
+    #[cfg(feature = "hdf5")]
     fn derived_inherits_identity_and_raw_records_generation() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("raw.h5");

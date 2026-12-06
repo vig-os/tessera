@@ -60,7 +60,6 @@ zstd v0.13.3
 |   |   |   `-- parquet feature "zstd"
 |   |   |   |           `-- datafusion-sql v54.0.0 (*)
 |   |   |   |           `-- tessera-cli feature "static-hdf5" (command-line)
-|   |   |   |           `-- tessera-cli feature "static-hdf5" (command-line)
 |   |   |   |           |               `-- datafusion v54.0.0 (*)
 |   |   |   |           |           `-- datafusion-functions-table feature "default"
 |   |   |   |           |       `-- datafusion feature "sql" (*)
@@ -74,6 +73,8 @@ zstd v0.13.3
 |   |   |   |           |   `-- datafusion-catalog feature "default"
 |   |   |   |           |   `-- datafusion-common feature "sqlparser"
 |   |   |   |           |   `-- datafusion-session v54.0.0 (*)
+|   |   |   |           |   `-- tessera-cli feature "full" (command-line)
+|   |   |   |           |   `-- tessera-cli feature "static-hdf5" (command-line)
 |   |   |   |           |   |       `-- datafusion-expr feature "sql" (*)
 |   |   |   |           |   |       `-- datafusion-pruning v54.0.0 (*)
 |   |   |   |           |   |       `-- tessera-cli vWORKSPACE (*)
@@ -288,6 +289,7 @@ zstd v0.13.3
 |   |   |   |           |   |-- datafusion-physical-expr-common v54.0.0 (*)
 |   |   |   |           |   |-- datafusion-physical-optimizer v54.0.0 (*)
 |   |   |   |           |   |-- datafusion-physical-plan v54.0.0 (*)
+|   |   |   |           |   |-- tessera-cli feature "full" (command-line)
 |   |   |   |           |-- datafusion v54.0.0
 |   |   |   |           |-- datafusion-catalog v54.0.0
 |   |   |   |           |-- datafusion-catalog-listing v54.0.0 (*)
@@ -316,6 +318,9 @@ zstd v0.13.3
 |   |   |   |           |-- tessera-cli feature "cloud" (command-line)
 |   |   |   |           |-- tessera-cli feature "csv" (command-line)
 |   |   |   |           |-- tessera-cli feature "default" (command-line)
+|   |   |   |           |-- tessera-cli feature "dicom" (command-line)
+|   |   |   |           |-- tessera-cli feature "full" (command-line)
+|   |   |   |           |-- tessera-cli feature "hdf5" (command-line)
 |   |   |   |           |-- tessera-cli feature "parquet" (command-line)
 |   |   |   |           |-- tessera-cli feature "sql" (command-line)
 |   |   |   |       [dev-dependencies]
@@ -323,24 +328,37 @@ zstd v0.13.3
 |   |   |   |       `-- arrow feature "default" (*)
 |   |   |   |       `-- arrow feature "default" (*)
 |   |   |   |       `-- tessera-cli vWORKSPACE
-|   |   |   |       `-- tessera-ingest feature "static-hdf5" (command-line)
+|   |   |   |       `-- tessera-ingest feature "static-hdf5" (command-line) (*)
 |   |   |   |       `-- tessera-ingest vWORKSPACE (*)
 |   |   |   |       `-- tessera-ingest vWORKSPACE (*)
+|   |   |   |       |       `-- tessera-cli feature "static-hdf5" (command-line)
 |   |   |   |       |       `-- tessera-ingest feature "default" (command-line) (*)
 |   |   |   |       |       `-- tessera-ingest feature "default" (command-line) (*)
 |   |   |   |       |       |-- tessera-cli feature "parquet" (command-line)
 |   |   |   |       |   `-- tessera-ingest feature "default" (command-line) (*)
+|   |   |   |       |   `-- tessera-ingest feature "full" (command-line) (*)
 |   |   |   |       |   `-- tessera-ingest feature "npz" (command-line)
 |   |   |   |       |   `-- tessera-ingest feature "parquet" (command-line)
+|   |   |   |       |   `-- tessera-ingest feature "static-hdf5" (command-line)
+|   |   |   |       |   `-- tessera-ingest feature "static-hdf5" (command-line) (*)
+|   |   |   |       |   |       `-- tessera-cli feature "full" (command-line)
 |   |   |   |       |   |   `-- tessera-cli vWORKSPACE (*)
+|   |   |   |       |   |   `-- tessera-ingest feature "full" (command-line)
 |   |   |   |       |   |-- tessera-cli feature "arrow" (command-line)
 |   |   |   |       |   |-- tessera-cli feature "csv" (command-line)
+|   |   |   |       |   |-- tessera-cli feature "dicom" (command-line) (*)
+|   |   |   |       |   |-- tessera-cli feature "hdf5" (command-line) (*)
 |   |   |   |       |   |-- tessera-ingest feature "default" (command-line)
 |   |   |   |       |   |-- tessera-ingest feature "default" (command-line) (*)
+|   |   |   |       |   |-- tessera-ingest feature "full" (command-line) (*)
 |   |   |   |       |-- tessera-cli vWORKSPACE (*)
 |   |   |   |       |-- tessera-ingest feature "arrow" (command-line)
 |   |   |   |       |-- tessera-ingest feature "csv" (command-line)
 |   |   |   |       |-- tessera-ingest feature "default" (command-line) (*)
+|   |   |   |       |-- tessera-ingest feature "dicom" (command-line)
+|   |   |   |       |-- tessera-ingest feature "full" (command-line) (*)
+|   |   |   |       |-- tessera-ingest feature "hdf5" (command-line)
+|   |   |   |       |-- tessera-ingest feature "hdf5-metno"
 |   |   |   |       |-- tessera-ingest feature "npy" (command-line)
 |   |   |   |       |-- tessera-ingest feature "npz" (command-line) (*)
 |   |   |   |       |-- tessera-ingest feature "parquet" (command-line) (*)

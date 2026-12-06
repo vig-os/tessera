@@ -1,0 +1,21 @@
+A source build reports the vendor handlers as disabled while preserving their names.
+
+```console
+$ tessera info
+tessera [..]
+...
+backends:   arrow [..] · blob · blob-series · csv [..] · nifti · npy · npz-member [..] · parquet [..] · raw
+disabled:   dicom · dicom-series · hdf-compound
+...
+```
+
+```console
+$ tessera info --json
+...
+  "backends_disabled": [
+    "dicom",
+    "dicom-series",
+    "hdf-compound"
+  ],
+...
+```

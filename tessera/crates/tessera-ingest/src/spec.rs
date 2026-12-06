@@ -47,7 +47,7 @@ pub const DEFAULT_ROW_INDEX: &str = "ms";
 
 /// The default per-slab read unit for `hdf-compound` streaming — the GE-HDF5 reader uses the same
 /// constant. Spec-overridable so wide-row datasets can shrink the per-slab RAM footprint.
-pub const DEFAULT_SLAB_ROWS: usize = crate::ge_hdf5::STREAM_SLAB_ROWS;
+pub const DEFAULT_SLAB_ROWS: usize = 1 << 16;
 
 /// One declarative ingest spec — typically loaded from `.toml` via [`parse`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,7 +166,7 @@ pub enum FormatOptions {
         /// How to encode a per-slice-rescaled series (#300): `bit-exact` (default) rejects differing
         /// `RescaleSlope`s; `global-int16` requantizes them to one int16 scale (GE quantitative PET).
         #[serde(default)]
-        rescale_mode: crate::dicom::RescaleMode,
+        rescale_mode: RescaleMode,
     },
     HdfCompound {
         input: PathBuf,
@@ -1105,4 +1105,17 @@ dtype = "i2"
             spec_hash(&parse_str(text).unwrap()).unwrap()
         );
     }
+}
+
+/// How a series whose slices carry DIFFERENT `RescaleSlope`s is encoded (#300). GE PET stores a
+/// per-slice slope (Bq·mL⁻¹); `BitExact` (default) rejects such a series (its stored int16 samples
+/// can't be stacked losslessly under one slope); `GlobalInt16` requantizes every slice to ONE global
+/// int16 scale — physically lossless (error ≪ measurement resolution) and 64³-clean, with the
+/// per-slice slopes preserved in metadata for auditability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RescaleMode {
+    #[default]
+    BitExact,
+    GlobalInt16,
 }

@@ -28,8 +28,10 @@ signing and cloud/FAIR distribution *around* them — see the capability compari
 
 ## Install
 
-Tessera's one native dependency is **libhdf5** (used only to *read* vendor acquisitions at ingest). How
-you get it decides which install path fits. In order of least-effort-for-a-user first:
+Source builds omit DICOM and HDF5 by default and need no **libhdf5**. Enable `dicom` and `hdf5`
+individually, or `full` for every ingest decoder. `static-hdf5` implies `hdf5` and bundles libhdf5.
+The default generic features are `arrow`, `parquet`, `csv`, `npy` and `npz` in `tessera-ingest`.
+Release binaries and the Nix `tessera` package include every decoder (`full`):
 
 **1. Prebuilt binary (recommended)** — self-contained `tessera`, HDF5 bundled in, zero system deps.
 Published to [GitHub Releases](https://github.com/vig-os/tessera/releases) by
@@ -49,14 +51,14 @@ Needs **CMake + a C compiler** (and a few minutes). Works on any distro, includi
 (Fedora / RHEL / SUSE / nix):
 
 ```bash
-cargo install --git https://github.com/vig-os/tessera --features static-hdf5 tessera-cli
+cargo install --git https://github.com/vig-os/tessera --features full,static-hdf5 tessera-cli
 ```
 
 **3. From source, system HDF5 (fastest dev build)** — links a libhdf5 already on the box via
-`pkg-config`. This is the default (no `static-hdf5` feature):
+`pkg-config`. Enable `full` without `static-hdf5`:
 
 ```bash
-cd tessera && cargo build --release -p tessera-cli    # needs libhdf5 + pkg-config installed
+cd tessera && cargo build --release -p tessera-cli --features full    # needs libhdf5 + pkg-config installed
 ```
 
 **4. Nix (run, or install onto PATH)** — the flake exposes `tessera` as a package; nix supplies the
@@ -66,6 +68,8 @@ whole runtime closure (incl. libhdf5), so nothing is vendored and builds are rep
 nix run     github:vig-os/tessera -- inspect study.tsra   # run without installing
 nix profile install github:vig-os/tessera                 # put `tessera` on PATH
 ```
+
+The flake also exposes `tessera-lean`, built without HDF5.
 
 **5. Nix dev shell (contributors)** — pins the whole toolchain + native deps (hdf5/zstd/…):
 

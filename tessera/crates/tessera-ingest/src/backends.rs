@@ -10,11 +10,8 @@
 //! - [`BACKENDS_ALL`] — every backend name, on every build. Build-invariant.
 //! - [`BACKENDS_ENABLED`] — the subset whose handler is compiled into *this* build.
 //!
-//! The generic-ingest lanes (`arrow` / `parquet` / `csv`, ADR-0056 §11) are the first feature-gated
-//! backends, so the two lists have genuinely diverged: a `--no-default-features` build knows all ten
-//! names and can run seven. The vendor decoders (`dicom`, `hdf5-metno`) are still unconditional
-//! dependencies of this crate — retro-gating them is ADR-0057 Phase 1's remaining half and moves every
-//! vendor backend, so it is tracked as #454 rather than smuggled in alongside #386.
+//! Generic lanes are default-on; DICOM and HDF5 vendor readers are opt-in. A reduced build keeps
+//! every name while reporting unavailable handlers as disabled. `full` enables every backend.
 //!
 //! Everything downstream reads these two lists and nothing else: `tessera info`, the missing-backend
 //! error, and `aux/provenance.json`. Adding a gate is one `#[cfg]` attribute here.
@@ -63,9 +60,12 @@ pub const BACKENDS_ENABLED: &[&str] = &[
     #[cfg(feature = "csv")]
     "csv",
     // `dep:dicom` + `dep:dicom-transfer-syntax-registry` (Phase 1: feature `dicom`)
+    #[cfg(feature = "dicom")]
     "dicom",
+    #[cfg(feature = "dicom")]
     "dicom-series",
     // `dep:hdf5-metno` + `dep:hdf5-metno-sys` — needs a native libhdf5 (Phase 1: feature `hdf5`)
+    #[cfg(feature = "hdf5")]
     "hdf-compound",
     // in-tree parsers, no third-party decoder
     "nifti",
@@ -85,7 +85,7 @@ pub const BACKENDS_ENABLED: &[&str] = &[
 /// Backend names that exist but whose handler is not in this build — `BACKENDS_ALL \ BACKENDS_ENABLED`.
 ///
 /// This is the "known but disabled" line of ADR-0057 §7's missing-backend error, and the `disabled:`
-/// line of `tessera info`. Empty on a default build; non-empty as soon as a generic lane is switched
+/// line of `tessera info`. Empty on a full build; non-empty when any decoder is switched
 /// off, which is what makes the two error classes distinguishable.
 pub fn backends_disabled() -> Vec<&'static str> {
     BACKENDS_ALL
@@ -134,6 +134,7 @@ pub fn backend_version(name: &str) -> Option<String> {
         // `npy` is an in-tree header parse; only the `.npz` archive reader has a third-party
         // component worth naming, and it is a container rather than a decoder of values.
         "npz-member" => linked("zip"),
+        #[cfg(feature = "hdf5")]
         "hdf-compound" => {
             let (major, minor, patch) = hdf5_metno::library_version();
             Some(format!("{major}.{minor}.{patch}"))
@@ -191,7 +192,8 @@ pub fn missing_backend_help() -> String {
         "\n  This is a lean build. The released binary carries every backend:\n    \
          curl -LsSf https://github.com/vig-os/tessera/releases/latest/download/tessera-cli-installer.sh | sh\n  \
          or build from source with it enabled:\n    \
-         cargo install tessera-cli --features parquet,csv\n  \
+         cargo install tessera-cli --features full\n  \
+         Vendor features: dicom (DICOM), hdf5 (HDF5).\n  \
          inspect any build:\n    \
          tessera info\n",
     );
@@ -222,15 +224,17 @@ mod tests {
             );
         }
         // The generic-ingest lanes (ADR-0057 §5) are the first feature-gated backends, so `ENABLED`
-        // is no longer trivially `ALL` — which is the point of the split. On a default build every
-        // name is present; on `--no-default-features` the three generic ones are `disabled`, and
+        // is no longer trivially `ALL` — which is the point of the split. In a full build every
+        // name is present in a full build; reduced builds report unavailable lanes as `disabled`, and
         // `tessera info` says so instead of the ingest failing with a parse error.
         if cfg!(all(
             feature = "arrow",
             feature = "parquet",
             feature = "csv",
             feature = "npy",
-            feature = "npz"
+            feature = "npz",
+            feature = "dicom",
+            feature = "hdf5"
         )) {
             assert_eq!(
                 BACKENDS_ENABLED, BACKENDS_ALL,
@@ -303,6 +307,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn linked_libhdf5_version_is_reportable() {
         let v = backend_version("hdf-compound").expect("libhdf5 is linked, so it has a version");
         assert!(

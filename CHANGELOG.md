@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** the new public `ArraySpec.spatial_axes` field breaks external struct literals (#1066).
   Initialize it with `None` to retain the default binding, or construct the spec with `ArraySpec::new`.
 
+- **Breaking:** default `cargo install tessera-cli` no longer includes DICOM/HDF5 decoders.
+  Enable `dicom` and `hdf5`, or `full` for every ingest decoder. Release binaries still include all decoders.
+
 - **Breaking Rust API:** unstored lineage targets now return `UnstoredLineageTarget`, and missing,
   empty or whitespace-only collection fork tokens return `MissingForkToken`, instead of `Invalid` (#1040).
   Both are rule refusals (CLI exit 5); callers matching these errors must use the typed variants.

@@ -10,7 +10,7 @@
 #     evaluated against this list, so an evaluation that comes back empty or short turns the leg red
 #     instead of reporting "0 passed, 0 failed".
 # The count is checked against the names, so a truncated list cannot pass as a shorter one.
-count: 34
+count: 36
 bench-ecosystems
 changelog-sections
 ci-failure-issue
@@ -36,6 +36,7 @@ rss-proof-evaluator
 s3-range-read
 seal-profile-determinism
 sql-tests
+tessera-lean
 tessera-py-import
 tessera-wheel-import
 test-coverage
@@ -45,3 +46,4 @@ workspace-clippy
 workspace-doctest
 workspace-fmt
 workspace-test
+workspace-test-lean

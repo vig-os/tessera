@@ -49,8 +49,9 @@ crates fine (no root `Cargo.toml` needed). Native build dependencies a Rust cons
 
 - `tessera-core` — pure Rust, no native deps.
 - `tessera-io` — pulls the Vortex stack, so it needs `libclang` (bindgen) at build time.
-- `tessera-ingest` — additionally links `libhdf5` via `pkg-config`, or build with
-  `--features static-hdf5` to vendor HDF5 (needs CMake + a C compiler).
+- `tessera-ingest` — defaults to generic readers without libhdf5. Enable `dicom` or `hdf5` for vendor
+  input, or `full` for every reader. Only `hdf5` requires native libhdf5 via `pkg-config`;
+  `static-hdf5` implies `hdf5` and vendors it (needs CMake + a C compiler).
 
 The Nix dev shell provides all of these; outside Nix, install them yourself.
 

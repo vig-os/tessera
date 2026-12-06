@@ -124,18 +124,7 @@ pub struct DicomImage {
     pub rescale_provenance: Option<GlobalRescaleProvenance>,
 }
 
-/// How a series whose slices carry DIFFERENT `RescaleSlope`s is encoded (#300). GE PET stores a
-/// per-slice slope (Bq·mL⁻¹); `BitExact` (default) rejects such a series (its stored int16 samples
-/// can't be stacked losslessly under one slope); `GlobalInt16` requantizes every slice to ONE global
-/// int16 scale — physically lossless (error ≪ measurement resolution) and 64³-clean, with the
-/// per-slice slopes preserved in metadata for auditability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RescaleMode {
-    #[default]
-    BitExact,
-    GlobalInt16,
-}
+pub use crate::spec::RescaleMode;
 
 /// Provenance of a [`RescaleMode::GlobalInt16`] requantization (#300) — recorded on the product so
 /// the lossy transform is auditable and (given the preserved raw DICOM) invertible.

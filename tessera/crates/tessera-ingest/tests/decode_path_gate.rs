@@ -228,6 +228,9 @@ fn the_lanes_are_derived_from_the_capability_features() {
     // lane. Treating `default` as one would rebuild exactly the global list #477 removed.
     assert!(!names.contains(&"default"));
     assert!(!names.contains(&"static-hdf5"));
+    assert!(!names.contains(&"full"));
+    assert!(!names.contains(&"dicom"));
+    assert!(!names.contains(&"hdf5"));
 }
 
 /// Each lane's pre-image is distinct, version-prefixed, and sorted — the three properties the seal rests

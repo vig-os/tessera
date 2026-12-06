@@ -30,6 +30,7 @@ use std::time::Instant;
 
 use tessera_core::block::array::ArraySpec;
 use tessera_core::block::table::{Column, TableSpec};
+#[cfg(feature = "hdf5")]
 use tessera_ingest::ge_hdf5;
 use tessera_io::array::ArrayData;
 use tessera_io::{
@@ -266,6 +267,16 @@ fn run_listmode_synthetic(
 /// Run the listmode bench once against a real `.h5` (the `--input` path) — drives the **real**
 /// production multi-block streaming ingest (`ge_hdf5::stream_to_listmode_product_2p_to_file` →
 /// `TableMultiBlockSink` + `StreamWriter`), so the bench measures the same encode path users hit.
+#[cfg(not(feature = "hdf5"))]
+fn run_listmode_real(
+    _input: &std::path::Path,
+    _dataset: &str,
+    _cfg: &WriteConfig,
+) -> tessera_core::Result<Measurement> {
+    Err(tessera_core::Error::BackendNotCompiled("hdf-compound"))
+}
+
+#[cfg(feature = "hdf5")]
 fn run_listmode_real(
     input: &std::path::Path,
     dataset: &str,
@@ -440,6 +451,7 @@ fn warmup_read_synthetic(n_rows: usize, seed: u64) -> (TableData, f64) {
 /// smaller. The measured rate stays correct either way — `sample_rows` below is taken from the slab
 /// actually returned, never from `n_rows` — but the warmup's cost is bounded by the dataset's chunk
 /// size rather than by `n_rows`.
+#[cfg(feature = "hdf5")]
 fn warmup_read_real(
     input: &std::path::Path,
     dataset: &str,
@@ -514,6 +526,9 @@ fn warmup_encode_per_core(columns: &[Column], data: &TableData) -> tessera_core:
 /// without duplicating the encode-measure code.
 fn run_warmup_listmode(opts: &BenchOpts) -> tessera_core::Result<(Warmup, Vec<Column>)> {
     match opts.input.as_deref() {
+        #[cfg(not(feature = "hdf5"))]
+        Some(_) => Err(tessera_core::Error::BackendNotCompiled("hdf-compound")),
+        #[cfg(feature = "hdf5")]
         Some(input) => {
             let columns = ge_hdf5::compound_columns(input, &opts.dataset)?;
             // Cap the warmup at one canonical block — large enough to hit a real Vortex chunking
@@ -554,6 +569,10 @@ fn run_warmup_listmode(opts: &BenchOpts) -> tessera_core::Result<(Warmup, Vec<Co
 
 /// Entry point invoked by `tessera bench write …`. Drives the real engine, reports honestly.
 pub fn run(opts: BenchOpts) -> tessera_core::Result<()> {
+    #[cfg(not(feature = "hdf5"))]
+    if opts.input.is_some() {
+        return Err(tessera_core::Error::BackendNotCompiled("hdf-compound"));
+    }
     let schema = BenchSchema::parse(&opts.schema)?;
     let ram_budget = match opts.ram_budget.as_deref() {
         Some(s) => parse_byte_size(s)?,

@@ -12,14 +12,14 @@ tessera-core.workspace = true
 tessera-io.workspace = true
 # Non-fatal ingest WARNs (e.g. recommended-but-absent schema fields) via the workspace tracing facade.
 tracing.workspace = true
-dicom.workspace = true
+dicom = { workspace = true, optional = true }
 # Enables the pure-Rust JPEG Baseline/Lossless adapters in the transfer-syntax registry (feature-unifies
 # with `dicom`); used through the `dicom::transfer_syntax` umbrella re-export.
-dicom-transfer-syntax-registry.workspace = true
-hdf5-metno.workspace = true
+dicom-transfer-syntax-registry = { workspace = true, optional = true }
+hdf5-metno = { workspace = true, optional = true }
 # Raw libhdf5 C API — required by `ge_hdf5::read_compound` / `stream_compound` (#222) for the identity
 # (file-type == memory-type) H5Dread that hdf5-metno's typed `read_raw::<T>()` cannot do generically.
-hdf5-metno-sys.workspace = true
+hdf5-metno-sys = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # Offline crypto-shred de-identification (ADR-0047 / #269): encrypt the DICOM identity document to
@@ -64,20 +64,22 @@ zip = { workspace = true, features = ["deflate-flate2-zlib-rs"], optional = true
 [features]
 # `static-hdf5`: build libhdf5 from vendored source (via `hdf5-metno-src`, bundled HDF5 2.2.0) and link
 # it statically, instead of finding a system libhdf5 through pkg-config. OFF by default so dev/nix builds
-# stay fast on the pre-built system library; the release channels (cargo-dist prebuilt binaries, the
-# maturin wheel) turn it ON so a plain `cargo install` / downloaded binary needs no system HDF5 at all.
+# use a pre-built system library when HDF5 is enabled. The cargo-dist release channel turns this
+# ON so downloaded binaries need no system HDF5 at all.
 # Forwarding through `hdf5-metno` also flips the directly-depended `hdf5-metno-sys` via feature
 # unification (one shared libhdf5 build). SAFE for determinism: HDF5 is read-only *input* (Tessera
 # encodes to Vortex/pcodec), so the libhdf5 version is never in the sealed byte-path — it cannot move
 # any content_hash. `zlib` bundles zlib too, so the vendored HDF5 has gzip/deflate filter support.
-static-hdf5 = ["hdf5-metno/static", "hdf5-metno/zlib"]
+static-hdf5 = ["hdf5", "hdf5-metno/static", "hdf5-metno/zlib"]
+dicom = ["dep:dicom", "dep:dicom-transfer-syntax-registry"]
+hdf5 = ["dep:hdf5-metno", "dep:hdf5-metno-sys"]
+full = ["default", "dicom", "hdf5"]
 
 # ── The generic-ingest capability features (ADR-0057 §5) ──
 #
 # `default` is generous on purpose: a `cargo install tessera-cli` with no flags reads Parquet, Arrow
-# IPC and CSV. The heavy native-dep vendor decoders (dicom, hdf5) are NOT gated here — retro-gating
-# them is a separate, mechanical change tracked on its own issue, because it moves every vendor
-# backend and is not #386's to carry.
+# IPC and CSV. Vendor decoders are opt-in: `dicom` uses the Rust DICOM reader and `hdf5`
+# needs native libhdf5. `full` selects every ingest capability; releases select it explicitly.
 default = ["arrow", "parquet", "csv", "npy", "npz"]
 
 # The ADR-0056 §2 arrow→primitive type map: the table lane's canonicalisation, plus the Arrow IPC /
@@ -141,3 +143,7 @@ required-features = ["parquet"]
 [[test]]
 name = "generic_table"
 required-features = ["parquet"]
+
+[[example]]
+name = "gen_synth_3p"
+required-features = ["hdf5"]
