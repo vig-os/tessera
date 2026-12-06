@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-cli-v0.1.0-alpha.8...tessera-cli-v0.1.0-alpha.9) - 2026-12-06
+
+### Added
+
+- *(ingest)* [**breaking**] gate the DICOM and HDF5 decoders behind cargo features
+
+### Fixed
+
+- *(ci)* retain vendor decoder coverage alongside lean builds
+- typed errors for unstored lineage targets and missing fork tokens
+
+### Other
+
+- *(cli)* distinguish reduced and full backend reports
+
 ## [0.1.0-alpha.8](https://github.com/vig-os/tessera/compare/tessera-cli-v0.1.0-alpha.7...tessera-cli-v0.1.0-alpha.8) - 2026-11-27
 
 ### Added

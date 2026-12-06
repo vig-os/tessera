@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-ingest-v0.1.0-alpha.8...tessera-ingest-v0.1.0-alpha.9) - 2026-12-06
+
+### Added
+
+- *(ingest)* [**breaking**] gate the DICOM and HDF5 decoders behind cargo features
+
+### Fixed
+
+- *(ci)* retain vendor decoder coverage alongside lean builds
+
+### Other
+
+- *(ingest)* keep vendor spec options build independent
+- guard against subprocess spawns in HDF5 test binaries
+
 ## [0.1.0-alpha.8](https://github.com/vig-os/tessera/compare/tessera-ingest-v0.1.0-alpha.7...tessera-ingest-v0.1.0-alpha.8) - 2026-11-27
 
 ### Fixed
