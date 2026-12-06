@@ -67,7 +67,8 @@ of truth that can drift. Anisotropy, oblique orientation, and flips are all *in 
 ADR-0068 corrects this section: each level stores its own `ArraySpec.world_frame` once. Generated
 levels compute that frame with `WorldFrame::at_level`; imported levels preserve source transforms.
 Readers must use stored level frames. The formula below describes generated volumetric levels only;
-the stored-level resolver is ADR-0068 step 2, separate from the planar binding implementation.
+`resolve_level_geometry` (ADR-0068 step 2) reads stored frames and derives bound-axis spacing ratios,
+including fractional and anisotropic imported factors, without changing source translations.
 ADR-0028 builds level *L* by a 2× fold. The level-*L* geometry is computed from the **base (level-0) affine** before storage:
 
 ```

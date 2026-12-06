@@ -257,6 +257,17 @@ shape, default 64³), `axes`, and `codec` (one of `"pcodec"`, `"zstd"`, `"auto"`
   indices; the low-level `WorldFrame` and spatial descriptor consume bound indices with planar zero completion.
   Generated volumetric downsampling refuses planar or reordered bindings. The legacy generated-volume
   OME-Zarr exporter refuses explicit bindings; channel-aware export is tracked by #583.
+- **Stored-level geometry (ADR-0068 §2).** Each spatially referenced pyramid level stores its own
+  `world_frame`, whether generated or imported. Readers MUST use that frame; `WorldFrame::at_level`
+  constructs generated-volume frames before storage. `resolve_level_geometry` accepts ordered level specs
+  and returns non-exhaustive `ResolvedLevelGeometry` results, deriving factors from bound affine-column
+  norms relative to level 0, never from dimensions or `2^k`.
+  Factors MUST be finite, >= 1 and non-decreasing per spatial axis, with at least one strict increase per
+  successive level. Spatial dimensions MUST NOT increase; non-spatial dimensions MUST remain constant.
+  Levels MUST have positive extents, finite invertible frames and matching axes, binding, convention, unit
+  and space. Source translations and orientations remain unchanged. Empty or invalid sequences return
+  `LevelGeometry` with the offending level and reason (failure class `Other`). This read-time resolver
+  adds no manifest fields and changes neither generated payloads nor existing seals.
 - **Codec.** The Zarr array uses one of:
   - `"pcodec"` (**default**, the settled imaging-volume codec — lossless, smallest on real CT/PET) —
     the pcodec array→bytes codec.
