@@ -9,10 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [0.1.0-alpha.9] - 2026-12-06
+
+### Added
+
 - `resolve_level_geometry` reads stored generated/imported pyramid frames and derives anisotropic,
   fractional downsample factors through spatial bindings in non-exhaustive `ResolvedLevelGeometry` results;
   invalid sequences return `Error::LevelGeometry` (#1067).
-
 - Optional `ArraySpec.spatial_axes` binds planar or volume affine columns to named array axes;
   `index_to_world` ignores channels and invalid bindings return `SpatialBinding` (ADR-0068 step 1, #1066).
 
@@ -20,21 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (Rust API):** the new public `ArraySpec.spatial_axes` field breaks external struct literals (#1066).
   Initialize it with `None` to retain the default binding, or construct the spec with `ArraySpec::new`.
-
 - **Breaking:** default `cargo install tessera-cli` no longer includes DICOM/HDF5 decoders.
   Enable `dicom` and `hdf5`, or `full` for every ingest decoder. Release binaries still include all decoders.
-
 - **Breaking Rust API:** unstored lineage targets now return `UnstoredLineageTarget`, and missing,
   empty or whitespace-only collection fork tokens return `MissingForkToken`, instead of `Invalid` (#1040).
   Both are rule refusals (CLI exit 5); callers matching these errors must use the typed variants.
 
-### Removed
-
 ### Fixed
 
 - The Nix flake builds on aarch64-darwin (#1053).
-
-### Security
 
 ## [0.1.0-alpha.8] - 2026-11-27
 
@@ -680,6 +685,7 @@ for it; `v0.1.0-alpha.3` superseded it the same day.
 This file recorded no entries for this release. Its changes are listed per crate, in
 `tessera/crates/<crate>/CHANGELOG.md`.
 
+[0.1.0-alpha.9]: https://github.com/vig-os/tessera/compare/v0.1.0-alpha.8...v0.1.0-alpha.9
 [0.1.0-alpha.8]: https://github.com/vig-os/tessera/compare/v0.1.0-alpha.7...v0.1.0-alpha.8
 [0.1.0-alpha.7]: https://github.com/vig-os/tessera/compare/v0.1.0-alpha.6...v0.1.0-alpha.7
 [0.1.0-alpha.6]: https://github.com/vig-os/tessera/compare/v0.1.0-alpha.5...v0.1.0-alpha.6
