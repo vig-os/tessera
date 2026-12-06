@@ -6,6 +6,9 @@ Accepted / Superseded.
 
 | ADR | Decision (register id) | Status |
 |---|---|---|
+| [0071](0071-query-memory-and-verified-spill.md) | Query defaults and verified spill (#944) | Accepted |
+| [0070](0070-global-atomic-query-cuts.md) | Global atomic query cuts (#944) | Accepted |
+| [0069](0069-keyed-collection-provider.md) | Keyed collection provider (#944) | Accepted |
 | [0068](0068-wsi-schema-and-ome-zarr-ingest.md) | WSI schema and ingest | Accepted (owner, 2026-12-01) |
 | [0067](0067-collection-refs-version-edge-and-gc-through-members.md) | Refs, gc | Accepted (owner, 2026-11-26) |
 | [0066](0066-seal-encoding.md) | **Seal the stored canonical bytes** (#897; spike `docs/spikes/897-seal-encoding.md`). **Decided A′ (owner, 2026-11-18):** `manifest.json` is stored as exactly its JCS bytes without `manifest_hash`; the seal is `blake3` of the stored bytes, kept in a `manifest.seal` member; readers refuse non-canonical bytes and keep I-JSON; 64-bit values are schema-typed strings (#895); the mechanism keeps every existing seal, and alpha products are refused with no `migrate` verb (owner, 2026-11-19); ships as its own alpha before the C ABI bridge, with #720 and #828 riding the same break. Rejected: A (alpha.6 re-serialise-and-hash) and B (deterministic CBOR). **Amends** ADR-0020 D4, ADR-0022/SPEC §6, ADR-0037, ADR-0054, ADR-0060 §2; the amendments landed with the A′ cutover (step 4, #914, 2026-11-20) | **Accepted** |
