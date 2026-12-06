@@ -19,7 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tessera_ingest::decode_path::{
-    classification, closure, lane_preimage, lane_roots, parse_lock, Pkg, LANES, PREIMAGE_VERSION,
+    classification, closure, lane_preimage, lane_roots, parse_lock, Classification, Pkg, LANES,
+    PREIMAGE_VERSION,
 };
 
 fn workspace_files() -> (String, String) {
@@ -75,10 +76,14 @@ fn every_decode_path_candidate_is_classified() {
 
 /// Every declaration must resolve on its own lane, exactly once, with a nonempty reason.
 #[test]
-fn neither_list_is_stale() {
+fn lane_declarations_are_reachable_unique_and_have_exclusion_reasons() {
     let (cargo_toml, lock) = workspace_files();
     let candidates = all_candidates(&cargo_toml, &lock);
-    assert_eq!(LANES.len(), lane_roots(&cargo_toml).len());
+    assert_eq!(
+        LANES.len(),
+        lane_roots(&cargo_toml).len(),
+        "lane classification declaration count differs from Cargo capability lane count"
+    );
     for declaration in LANES {
         let reachable: BTreeSet<&str> = candidates
             .iter()
@@ -86,10 +91,10 @@ fn neither_list_is_stale() {
             .map(|(_, p)| p.name.as_str())
             .collect();
         let mut seen = BTreeSet::new();
-        for name in declaration
+        for &name in declaration
             .executed
-            .split_whitespace()
-            .chain(declaration.excluded.split_whitespace())
+            .iter()
+            .chain(declaration.excluded.iter())
         {
             assert!(
                 reachable.contains(name),
@@ -102,7 +107,10 @@ fn neither_list_is_stale() {
                 declaration.lane
             );
             assert!(
-                classification(declaration.lane, name).is_some_and(|r| !r.is_empty()),
+                classification(declaration.lane, name).is_some_and(|decision| match decision {
+                    Classification::Executed => true,
+                    Classification::Excluded(reason) => !reason.is_empty(),
+                }),
                 "{}: missing reason for {name}",
                 declaration.lane
             );
@@ -124,7 +132,7 @@ fn a_crate_at_two_versions_contributes_two_pins() {
         let preimage = lane_preimage(&lock, &lane, &roots).expect("a lane pre-image");
         let mut versions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for p in closure(&pkgs, &roots) {
-            if classification(&lane, &p.name) == Some("in the digest") {
+            if classification(&lane, &p.name) == Some(Classification::Executed) {
                 versions
                     .entry(p.name.clone())
                     .or_default()
@@ -179,7 +187,7 @@ fn no_in_digest_package_is_a_path_dependency() {
     let offenders: Vec<String> = all_candidates(&cargo_toml, &lock)
         .into_iter()
         .filter(|(lane, p)| {
-            classification(lane, &p.name) == Some("in the digest") && p.source.is_none()
+            classification(lane, &p.name) == Some(Classification::Executed) && p.source.is_none()
         })
         .map(|(lane, p)| format!("  lane {lane}: {} {}", p.name, p.version))
         .collect();
@@ -334,7 +342,7 @@ fn existing_lane_preimages_and_decoder_digests_match_goldens() {
 #[test]
 fn classifications_are_lane_local_and_unknowns_are_unclassified() {
     assert_eq!(classification("csv", "zip"), None);
-    assert_eq!(classification("npz", "zip"), Some("in the digest"));
+    assert_eq!(classification("npz", "zip"), Some(Classification::Executed));
     assert_eq!(classification("csv", "serde_json"), None);
     for lane in LANES {
         assert_eq!(classification(lane.lane, "new-decoder"), None);

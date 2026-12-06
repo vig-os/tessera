@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking Rust API:** decoder classification now takes an explicit lane; `LANES` replaces the global
   `IN_DIGEST`/`EXCLUDED` tables, and `lane_preimage`/`lane_preimage_in` require the lane argument (#1063).
+  `classification` returns typed `Classification` decisions; lane membership uses typed package slices.
   Existing decoder pre-images, digests and corpus seals retain their exact `v2` bytes.
 
 ### Removed

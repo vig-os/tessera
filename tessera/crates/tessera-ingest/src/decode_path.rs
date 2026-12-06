@@ -89,58 +89,69 @@ pub struct LaneClassification {
     /// Cargo capability feature naming this lane.
     pub lane: &'static str,
     /// Packages whose code can change a decoded value.
-    pub executed: &'static str,
+    pub executed: &'static [&'static str],
     /// Reviewed candidates outside this lane's decode path; reasons are shared by explicit opt-in.
-    pub excluded: &'static str,
+    pub excluded: &'static [&'static str],
+}
+
+// Construct typed slices from explicit package selectors; no membership is inherited.
+macro_rules! lane {
+    ($lane:literal; executed: [$($executed:literal)*]; excluded: [$($excluded:literal)*]) => {
+        LaneClassification { lane: $lane, executed: &[$($executed),*], excluded: &[$($excluded),*] }
+    };
 }
 
 /// Lane-local decisions (ADR-0068 step 0a). No inclusion or exclusion applies implicitly to a lane.
+///
+/// Deliberately a Rust const with shared exclusion reasons, rather than Cargo metadata: classification
+/// stays in the compiled `linked` library unit without adding a metadata parser/schema in this slice.
+/// Declared-root/package resolution is #1064 (step 0b); the helper only constructs typed selector slices.
 pub const LANES: &[LaneClassification] = &[
-    LaneClassification {
-        lane: "arrow",
-        executed: "arrow-array arrow-buffer arrow-data arrow-ipc arrow-schema arrow-select bytemuck chrono \
-            chrono-tz flatbuffers half libm lz4_flex memchr num-bigint num-complex num-integer num-traits \
-            phf phf_shared twox-hash zstd zstd-safe zstd-sys",
-        excluded: "ahash allocator-api2 android_system_properties autocfg bitflags bumpalo bytemuck_derive bytes cc \
-            cfg-if const-random const-random-macro core-foundation-sys crunchy equivalent find-msvc-tools \
-            foldhash futures-channel futures-core futures-io futures-macro futures-sink futures-task \
-            futures-util getrandom hashbrown iana-time-zone iana-time-zone-haiku indexmap itoa jobserver \
-            js-sys libc log once_cell parking_lot_core pin-project-lite pkg-config ppv-lite86 proc-macro2 \
-            quote r-efi rand rand_chacha rand_core redox_syscall rustc_version rustversion semver serde \
-            serde_core serde_derive serde_json shlex siphasher slab smallvec syn tiny-keccak unicode-ident \
-            version_check wasi wasip2 wasm-bindgen wasm-bindgen-macro wasm-bindgen-macro-support \
-            wasm-bindgen-shared windows-core windows-implement windows-interface windows-link windows-result \
-            windows-strings wit-bindgen zerocopy zerocopy-derive zmij",
-    },
-    LaneClassification {
-        lane: "csv",
-        executed: "csv csv-core memchr",
-        excluded: "itoa proc-macro2 quote ryu serde_core serde_derive syn unicode-ident",
-    },
-    LaneClassification {
-        lane: "npz",
-        executed: "adler2 crc32fast flate2 memchr miniz_oxide simd-adler32 zip zlib-rs",
-        excluded: "allocator-api2 bitflags cfg-if cfg_aliases equivalent foldhash hashbrown indexmap libc nix \
-            typed-path",
-    },
-    LaneClassification {
-        lane: "parquet",
-        executed: "adler2 alloc-no-stdlib alloc-stdlib arrow-array arrow-buffer arrow-data arrow-ipc arrow-schema \
-            arrow-select base64 brotli brotli-decompressor bytemuck byteorder chrono chrono-tz crc32fast \
-            flatbuffers flate2 half integer-encoding libm lz4_flex memchr miniz_oxide num-bigint num-complex \
-            num-integer num-traits ordered-float parquet phf phf_shared simd-adler32 snap thrift twox-hash \
-            zlib-rs zstd zstd-safe zstd-sys",
-        excluded: "ahash allocator-api2 android_system_properties autocfg bitflags bumpalo bytemuck_derive bytes cc \
-            cfg-if const-random const-random-macro core-foundation-sys crunchy equivalent find-msvc-tools \
-            foldhash futures-channel futures-core futures-io futures-macro futures-sink futures-task \
-            futures-util getrandom hashbrown iana-time-zone iana-time-zone-haiku indexmap itoa jobserver \
-            js-sys libc log once_cell parking_lot_core paste pin-project-lite pkg-config ppv-lite86 \
-            proc-macro2 quote r-efi rand rand_chacha rand_core redox_syscall rustc_version rustversion \
-            semver seq-macro serde serde_core serde_derive serde_json shlex siphasher slab smallvec syn \
-            tiny-keccak unicode-ident uuid version_check wasi wasip2 wasm-bindgen wasm-bindgen-macro \
-            wasm-bindgen-macro-support wasm-bindgen-shared windows-core windows-implement windows-interface \
-            windows-link windows-result windows-strings wit-bindgen zerocopy zerocopy-derive zmij",
-    },
+    lane!("arrow";
+        executed: ["arrow-array" "arrow-buffer" "arrow-data" "arrow-ipc" "arrow-schema" "arrow-select"
+            "bytemuck" "chrono" "chrono-tz" "flatbuffers" "half" "libm" "lz4_flex" "memchr" "num-bigint"
+            "num-complex" "num-integer" "num-traits" "phf" "phf_shared" "twox-hash" "zstd" "zstd-safe"
+            "zstd-sys"];
+        excluded: ["ahash" "allocator-api2" "android_system_properties" "autocfg" "bitflags" "bumpalo"
+            "bytemuck_derive" "bytes" "cc" "cfg-if" "const-random" "const-random-macro"
+            "core-foundation-sys" "crunchy" "equivalent" "find-msvc-tools" "foldhash" "futures-channel"
+            "futures-core" "futures-io" "futures-macro" "futures-sink" "futures-task" "futures-util"
+            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku" "indexmap" "itoa"
+            "jobserver" "js-sys" "libc" "log" "once_cell" "parking_lot_core" "pin-project-lite"
+            "pkg-config" "ppv-lite86" "proc-macro2" "quote" "r-efi" "rand" "rand_chacha" "rand_core"
+            "redox_syscall" "rustc_version" "rustversion" "semver" "serde" "serde_core" "serde_derive"
+            "serde_json" "shlex" "siphasher" "slab" "smallvec" "syn" "tiny-keccak" "unicode-ident"
+            "version_check" "wasi" "wasip2" "wasm-bindgen" "wasm-bindgen-macro"
+            "wasm-bindgen-macro-support" "wasm-bindgen-shared" "windows-core" "windows-implement"
+            "windows-interface" "windows-link" "windows-result" "windows-strings" "wit-bindgen"
+            "zerocopy" "zerocopy-derive" "zmij"]),
+    lane!("csv";
+        executed: ["csv" "csv-core" "memchr"];
+        excluded: ["itoa" "proc-macro2" "quote" "ryu" "serde_core" "serde_derive" "syn" "unicode-ident"]),
+    lane!("npz";
+        executed: ["adler2" "crc32fast" "flate2" "memchr" "miniz_oxide" "simd-adler32" "zip" "zlib-rs"];
+        excluded: ["allocator-api2" "bitflags" "cfg-if" "cfg_aliases" "equivalent" "foldhash" "hashbrown"
+            "indexmap" "libc" "nix" "typed-path"]),
+    lane!("parquet";
+        executed: ["adler2" "alloc-no-stdlib" "alloc-stdlib" "arrow-array" "arrow-buffer" "arrow-data"
+            "arrow-ipc" "arrow-schema" "arrow-select" "base64" "brotli" "brotli-decompressor" "bytemuck"
+            "byteorder" "chrono" "chrono-tz" "crc32fast" "flatbuffers" "flate2" "half"
+            "integer-encoding" "libm" "lz4_flex" "memchr" "miniz_oxide" "num-bigint" "num-complex"
+            "num-integer" "num-traits" "ordered-float" "parquet" "phf" "phf_shared" "simd-adler32"
+            "snap" "thrift" "twox-hash" "zlib-rs" "zstd" "zstd-safe" "zstd-sys"];
+        excluded: ["ahash" "allocator-api2" "android_system_properties" "autocfg" "bitflags" "bumpalo"
+            "bytemuck_derive" "bytes" "cc" "cfg-if" "const-random" "const-random-macro"
+            "core-foundation-sys" "crunchy" "equivalent" "find-msvc-tools" "foldhash" "futures-channel"
+            "futures-core" "futures-io" "futures-macro" "futures-sink" "futures-task" "futures-util"
+            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku" "indexmap" "itoa"
+            "jobserver" "js-sys" "libc" "log" "once_cell" "parking_lot_core" "paste" "pin-project-lite"
+            "pkg-config" "ppv-lite86" "proc-macro2" "quote" "r-efi" "rand" "rand_chacha" "rand_core"
+            "redox_syscall" "rustc_version" "rustversion" "semver" "seq-macro" "serde" "serde_core"
+            "serde_derive" "serde_json" "shlex" "siphasher" "slab" "smallvec" "syn" "tiny-keccak"
+            "unicode-ident" "uuid" "version_check" "wasi" "wasip2" "wasm-bindgen" "wasm-bindgen-macro"
+            "wasm-bindgen-macro-support" "wasm-bindgen-shared" "windows-core" "windows-implement"
+            "windows-interface" "windows-link" "windows-result" "windows-strings" "wit-bindgen"
+            "zerocopy" "zerocopy-derive" "zmij"]),
 ];
 
 // Shared reviewed reasons are used only for explicitly listed lane-local exclusions.
@@ -300,17 +311,26 @@ const EXCLUSION_REASONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// A reviewed decision for one package on one lane's dependency closure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Classification {
+    /// The package can change a decoded value and contributes its pin to the digest.
+    Executed,
+    /// The package is outside the decode path, with its reviewed reason.
+    Excluded(&'static str),
+}
+
 /// Is this candidate classified in this lane? `None` means no decision (or conflicting decisions).
-pub fn classification(lane: &str, krate: &str) -> Option<&'static str> {
+pub fn classification(lane: &str, krate: &str) -> Option<Classification> {
     let declaration = LANES.iter().find(|d| d.lane == lane)?;
-    let executed = declaration.executed.split_whitespace().any(|c| c == krate);
-    let excluded = declaration.excluded.split_whitespace().any(|c| c == krate);
+    let executed = declaration.executed.contains(&krate);
+    let excluded = declaration.excluded.contains(&krate);
     match (executed, excluded) {
-        (true, false) => Some("in the digest"),
+        (true, false) => Some(Classification::Executed),
         (false, true) => EXCLUSION_REASONS
             .iter()
             .find(|(c, _)| *c == krate)
-            .map(|(_, w)| *w),
+            .map(|(_, reason)| Classification::Excluded(reason)),
         (true, true) | (false, false) => None,
     }
 }
@@ -558,11 +578,29 @@ pub fn lane_preimage(lock: &str, lane: &str, roots: &[String]) -> Option<String>
 pub fn lane_preimage_in(pkgs: &[Pkg], lane: &str, roots: &[String]) -> Option<String> {
     let pins: Vec<String> = closure(pkgs, roots)
         .into_iter()
-        .filter(|p| classification(lane, &p.name) == Some("in the digest"))
+        .filter(|p| classification(lane, &p.name) == Some(Classification::Executed))
         .map(Pkg::pin)
         .collect();
     if pins.is_empty() {
         return None;
     }
     Some(format!("{PREIMAGE_VERSION};pins={}", pins.join(",")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shared_exclusion_reason_is_used_by_a_lane() {
+        let unused: Vec<_> = EXCLUSION_REASONS
+            .iter()
+            .filter(|(name, _)| !LANES.iter().any(|lane| lane.excluded.contains(name)))
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "unused shared exclusion reason(s): {unused:?}"
+        );
+    }
 }
