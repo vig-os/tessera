@@ -102,6 +102,10 @@ pub(crate) mod seam {
         RemoveFile(PathBuf),
         /// A repository `gc` starts its walk, before it reads a ref.
         GcWalk,
+        /// GC is about to wait for the writer, without holding the GC lease.
+        GcWriterWait,
+        GcWriterAcquired,
+        GcLeaseAcquired,
         /// Initialization validates repository entries, which must be fenced too.
         InitLayoutCheck,
     }
@@ -193,7 +197,8 @@ pub(crate) mod seam {
                 RemoveFile(p) => {
                     self.touched.insert(p.clone(), self.step);
                 }
-                JournalLine(_) | GcWalk | InitLayoutCheck => {}
+                JournalLine(_) | GcWalk | GcWriterWait | GcWriterAcquired | GcLeaseAcquired
+                | InitLayoutCheck => {}
             }
         }
 

@@ -4,11 +4,12 @@
 //!
 //! ```text
 //! objects/<alg>/<aa>/<rest-of-hex>   write-once content-addressed objects (blocks AND manifests)
-//! layout                             tessera-repository 2
+//! layout                             tessera-repository 3
 //! refs/lineages/<enc>                 <kind> <address> LF (mutable, CAS)
 //! refs/pins/<enc>                     <kind> <address> LF (durable gc roots, CAS)
 //! log/lineages/<enc>.jsonl            rebuildable cache: one line per commit (NOT canonical)
 //! lock                               the writer lock (empty; see below)
+//! gc.lock                            stable regular file for GC leases (ADR-0069)
 //! tmp/                               a writer's temp files; whatever is here is crash debris
 //! ```
 //!
@@ -33,8 +34,11 @@
 //! compare-and-set: the check of the tip and the write of the new one happen under the lock, and a
 //! commit built on a tip that moved is refused with [`Error::RefMoved`], never silently lost. `gc`
 //! holds the lock for its whole run, so it never sweeps the objects of a commit between their store
-//! and the ref advance that makes them reachable. Readers take no lock: a ref is replaced by a
-//! rename, so a reader sees the old tip or the new one.
+//! and the ref advance that makes them reachable. Snapshot readers retain a shared
+//! [`GcReadLease`] before resolving any ref; GC tries the exclusive lease after its writer
+//! lock and returns [`Error::GcBusy`] immediately on conflict. A ref rename is atomic but
+//! alone does not retain its objects. Admission returns [`Error::SnapshotBusy`] during GC.
+//! Neither lock is a global atomic query cut: that requires ADR-0070's layout 4 protocol.
 //!
 //! The lock is **advisory and local-filesystem only**: it binds tessera writers, not other programs
 //! that edit the files, and it is not valid on NFS or on any network filesystem without working
@@ -68,12 +72,16 @@ use crate::durable::{create_dirs_durable, remove_file, sync_dir, write_durable_v
 use crate::BlockPayload;
 
 mod collection_commit;
+mod gc_lease;
 mod pins;
 pub use collection_commit::{HistoryEdge, HistoryEntry, NewMember};
+pub use gc_lease::GcReadLease;
 pub use pins::PinTarget;
 
 /// The writer lock file, under the repository root.
 const LOCK: &str = "lock";
+/// Stable reclamation coordination file (ADR-0069). Never replaced after publication.
+const GC_LOCK: &str = "gc.lock";
 /// The directory of a writer's temp files, under the repository root: on the filesystem of
 /// `objects/` and `refs/` (so a rename into either never crosses one), and outside both (so no
 /// listing of either ever sees a temp file).
@@ -83,7 +91,7 @@ const SUPERSEDES: &str = "supersedes";
 /// The layout marker under the repository root (ADR-0067 D1).
 const LAYOUT: &str = "layout";
 /// The only layout this build reads or writes. No migration is provided.
-const LAYOUT_V2: &str = "tessera-repository 2\n";
+const LAYOUT_V3: &str = "tessera-repository 3\n";
 /// The longest encoded ref name: 255 less the log cache's `.jsonl` suffix.
 pub const MAX_REF_FILE_NAME: usize = 249;
 /// The longest encoded lineage name, shared with pins.
@@ -271,14 +279,16 @@ impl Version {
 }
 
 impl Repository {
-    /// Create a layout-2 repository, or open an existing layout-2 repository.
+    /// Create a layout-3 repository, or open an existing layout-3 repository.
     /// An unmarked directory may hold no ref, log or object entries. Every other layout
     /// is [`Error::UnsupportedRepositoryLayout`]; no conversion is attempted.
     /// Initialization and all subsequent writes use the same repository writer lock.
     /// Refusal is checked before creating that lock file, then validated again under it.
     /// The marker is atomically published and fsync'd before the namespace skeleton;
     /// after a crash, call `init` again to finish any missing directories. Before marker
-    /// publication only lock and temporary files can remain; neither prevents retry.
+    /// publication only lock files and temporary files can remain; neither prevents retry.
+    /// The stable GC lock is durable before the marker and is never replaced. A published
+    /// layout with a missing or nonregular GC lock is [`Error::InvalidGcLock`], never repaired.
     /// `open` may refuse an incomplete skeleton; it never finishes initialization.
     pub fn init(root: &Path) -> Result<Repository> {
         let repo = Repository {
@@ -295,9 +305,9 @@ impl Repository {
         Ok(repo)
     }
 
-    /// Open an existing layout-2 repository without writing anything.
+    /// Open an existing layout-3 repository without writing anything.
     /// Every other marker, including a missing marker in an empty directory, is refused.
-    /// A layout-2 marker with a missing skeleton directory is an incomplete initialization:
+    /// A layout-3 marker with a missing skeleton directory is an incomplete initialization:
     /// [`init`](Self::init) can finish it; `open` refuses it with an actionable error.
     /// Ref corruption is reported when a ref is read or by `gc`, so a corrupt lineage
     /// can still be removed with [`forget`](Self::forget).
@@ -321,14 +331,14 @@ impl Repository {
         Error::UnsupportedRepositoryLayout {
             root: self.root.clone(),
             found,
-            required: "`tessera-repository 2` (typed, namespaced refs, ADR-0067)".into(),
+            required: "`tessera-repository 3` (GC lease, ADR-0069)".into(),
         }
     }
 
     /// Read the marker exactly; an unmarked directory is never opened as a repository.
     fn layout(&self) -> Result<()> {
         match std::fs::read(self.root.join(LAYOUT)) {
-            Ok(bytes) if bytes == LAYOUT_V2.as_bytes() => Ok(()),
+            Ok(bytes) if bytes == LAYOUT_V3.as_bytes() => self.check_gc_lock(),
             Ok(bytes) => Err(self.unsupported_layout(format!(
                 "{:?} (its `{LAYOUT}` file)",
                 String::from_utf8_lossy(&bytes)
@@ -338,6 +348,48 @@ impl Repository {
             )),
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn check_gc_lock(&self) -> Result<()> {
+        self.open_gc_lock(false).map(drop)
+    }
+
+    /// Validate the descriptor itself; path metadata cannot prevent a replacement race.
+    #[cfg(unix)]
+    fn open_gc_lock(&self, writable: bool) -> Result<File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = self.root.join(GC_LOCK);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(writable)
+            // NONBLOCK also prevents a substituted FIFO from blocking before fstat.
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .open(&path)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ELOOP)
+                    || std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file())
+                {
+                    Error::InvalidGcLock {
+                        path: path.clone(),
+                        reason: error.to_string(),
+                    }
+                } else {
+                    error.into()
+                }
+            })?;
+        if !file.metadata()?.is_file() {
+            return Err(Error::InvalidGcLock {
+                path,
+                reason: "not a regular file".into(),
+            });
+        }
+        Ok(file)
+    }
+
+    #[cfg(not(unix))]
+    fn open_gc_lock(&self, _writable: bool) -> Result<File> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
     }
 
     /// Only `init` may write the first marker, and only with no repository entries.
@@ -389,10 +441,22 @@ impl Repository {
         }
         if initialize {
             if !self.root.join(LAYOUT).exists() {
+                // Publish and sync the stable lock before the layout can advertise it.
+                // A crash before the marker may leave this file; never replace its inode.
+                match std::fs::symlink_metadata(self.root.join(GC_LOCK)) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        write_durable_via(&tmp.join(GC_LOCK), &self.root.join(GC_LOCK), b"")?;
+                    }
+                    Err(error) => return Err(error.into()),
+                    Ok(_) => {}
+                }
+                self.check_gc_lock()?;
+                self.open_gc_lock(false)?.sync_all()?;
+                sync_dir(&self.root)?;
                 write_durable_via(
                     &tmp.join(LAYOUT),
                     &self.root.join(LAYOUT),
-                    LAYOUT_V2.as_bytes(),
+                    LAYOUT_V3.as_bytes(),
                 )?;
             }
             // A previous initializer may have died just after the marker rename.
@@ -919,13 +983,25 @@ impl Repository {
     /// The walk uses a heap stack with no depth cutoff. Each distinct version is read once;
     /// every incoming kind claim is checked, including claims about shared targets. Sealed
     /// hash pins cannot form cycles without a hash preimage; editing bytes breaks the seal.
+    /// Reclamation takes the writer lock first, then tries the exclusive GC lease without
+    /// waiting. A live shared reader returns [`Error::GcBusy`] before any marking or sweeping,
+    /// releasing the writer lock immediately. There is no automatic retry. Once collecting,
+    /// new snapshot admissions return [`Error::SnapshotBusy`] until the whole sweep ends.
+    /// Long-lived readers can defer reclamation indefinitely.
     /// Traversal provenance uses parent indices, with constant-size bookkeeping per edge.
     /// Paths are rendered only on error; consecutive source edges are summarized by the
     /// number of reached versions/objects, while every member step remains visible.
     /// Product block payloads are marked without reading them, as before. Cost grows with
     /// the reachable versions plus the listing of all stored objects (ADR-0067 D7).
     pub fn gc(&self) -> Result<GcReport> {
+        #[cfg(test)]
+        crate::durable::seam::record(crate::durable::seam::Event::GcWriterWait);
         let _writer = self.lock()?;
+        #[cfg(test)]
+        crate::durable::seam::record(crate::durable::seam::Event::GcWriterAcquired);
+        // Never queue behind a reader while holding the writer lock. Both guards
+        // survive the entire mark and sweep; a busy return drops the writer immediately.
+        let _gc = self.gc_write_lease(&_writer)?;
         #[cfg(test)]
         crate::durable::seam::record(crate::durable::seam::Event::GcWalk);
         // `reachable` decides what the sweep keeps; `walked` what the walk has read. An address can
@@ -1342,6 +1418,26 @@ mod tests {
     /// the test runs, so the first line a child prints shares a line with it.
     const SAY: &str = "@@946 ";
 
+    /// Other libtest threads can fork with a held descriptor before CLOEXEC closes it.
+    /// Run release-sensitive cases alone so no unrelated child can extend their locks.
+    pub(super) fn isolated() -> bool {
+        let name = std::thread::current().name().unwrap().to_owned();
+        assert!(
+            name.starts_with("repo::"),
+            "isolation requires a named libtest case"
+        );
+        if std::env::var("TESSERA_REPO_ISOLATED_TEST").as_deref() == Ok(name.as_str()) {
+            return false;
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+            .env("TESSERA_REPO_ISOLATED_TEST", &name)
+            .status()
+            .unwrap();
+        assert!(status.success(), "isolated {name}: {status}");
+        true
+    }
+
     /// Print one protocol line to the parent.
     fn say(line: &str) {
         println!("{SAY}{line}"); // guardrails-ok: stdout is the child-to-parent channel
@@ -1433,6 +1529,26 @@ mod tests {
             std::io::stdin().read_line(&mut String::new()).unwrap();
         };
         match words[0] {
+            "gated-gc" => {
+                let _watch = seam::watch(|event| match event {
+                    seam::Event::GcWriterWait => say("WAITING"),
+                    seam::Event::GcWalk => {
+                        say("SWEEP");
+                        std::io::stdin().read_line(&mut String::new()).unwrap();
+                    }
+                    _ => {}
+                });
+                match repo.gc() {
+                    Ok(_) => say("DONE"),
+                    Err(Error::GcBusy { .. }) => say("BUSY"),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            "lease" => {
+                let _lease = repo.gc_read_lease().unwrap();
+                go();
+                say("DONE");
+            }
             "collection-writer" => {
                 let tip = repo.read_ref(L).unwrap().unwrap();
                 let parent = repo.get_collection(&tip).unwrap();
@@ -1586,6 +1702,9 @@ mod tests {
     /// steps is the real one.
     #[test]
     fn a_crash_at_every_step_of_a_commit_leaves_the_old_or_the_new_version() {
+        if isolated() {
+            return;
+        }
         let steps = {
             let dir = tempfile::tempdir().unwrap();
             let (repo, v0) = with_first_version(dir.path());
@@ -1684,6 +1803,9 @@ mod tests {
     /// file can't take it (what a concurrent `gc` or commit would wait on).
     #[test]
     fn a_commit_holds_the_writer_lock_at_every_step() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let (repo, v0) = with_first_version(dir.path());
         let lock = dir.path().join(LOCK);
@@ -1712,6 +1834,9 @@ mod tests {
     /// objects the sweep would take for garbage.
     #[test]
     fn gc_holds_the_writer_lock_for_its_whole_run() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         for (lineage, rev) in [("a", 1), ("b", 2)] {
@@ -1720,9 +1845,23 @@ mod tests {
         }
         assert!(repo.forget("a").unwrap());
         let lock = dir.path().join(LOCK);
+        let gc_lock = dir.path().join(GC_LOCK);
         let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = steps.clone();
         let watching = seam::watch(move |event| {
+            if matches!(
+                event,
+                seam::Event::GcWriterWait | seam::Event::GcWriterAcquired
+            ) {
+                return;
+            }
+            assert!(
+                matches!(
+                    File::open(&gc_lock).unwrap().try_lock_shared(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ),
+                "GC released its lease at {event:?}"
+            );
             let other = File::open(&lock).unwrap();
             assert!(
                 matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
@@ -1733,7 +1872,11 @@ mod tests {
         let report = repo.gc().unwrap();
         drop(watching);
         let steps = steps.borrow();
-        assert_eq!(steps.first(), Some(&seam::Event::GcWalk), "{steps:?}");
+        assert_eq!(
+            steps.first(),
+            Some(&seam::Event::GcLeaseAcquired),
+            "{steps:?}"
+        );
         let removed = steps
             .iter()
             .filter(|e| matches!(e, seam::Event::RemoveFile(_)))
@@ -1754,6 +1897,9 @@ mod tests {
     /// `gc_holds_the_writer_lock_for_its_whole_run`, each of which fails without its lock.
     #[test]
     fn gc_running_beside_commits_keeps_every_committed_object() {
+        if isolated() {
+            return;
+        }
         const COMMITS: &str = "6";
         let dir = tempfile::tempdir().unwrap();
         let _ = Repository::init(dir.path()).unwrap();
@@ -1830,6 +1976,9 @@ mod tests {
     /// can't start the lineage over and `gc` aborts before deleting anything. `forget` clears it.
     #[test]
     fn an_empty_or_garbage_ref_is_corrupt_not_absent() {
+        if isolated() {
+            return;
+        }
         // A ref written by hand with a trailing newline is still the address it holds.
         let dir = tempfile::tempdir().unwrap();
         let (repo, v0) = with_first_version(dir.path());
@@ -1888,6 +2037,9 @@ mod tests {
     /// having deleted the older versions and the data block), a torn tip, and a torn ancestor.
     #[test]
     fn gc_over_an_unreadable_manifest_deletes_nothing_and_names_it() {
+        if isolated() {
+            return;
+        }
         // The #942 orphan tip, on v0 → v1.
         let dir = tempfile::tempdir().unwrap();
         let (repo, v0) = with_first_version(dir.path());
@@ -1940,6 +2092,9 @@ mod tests {
     /// first, whatever the filesystem's order.
     #[test]
     fn gc_walks_a_tip_another_version_stores_as_a_block() {
+        if isolated() {
+            return;
+        }
         for (holder, tipped) in [("a", "z"), ("z", "a")] {
             let dir = tempfile::tempdir().unwrap();
             let repo = Repository::init(dir.path()).unwrap();
@@ -1970,6 +2125,9 @@ mod tests {
     /// does not abort `gc`: only a manifest it cannot read does.
     #[test]
     fn gc_keeps_a_non_manifest_object_an_edge_pins() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let raw = b"raw vendor bytes, not JSON".to_vec();
@@ -2128,6 +2286,9 @@ mod tests {
 
     #[test]
     fn forget_then_gc_reclaims_exclusive_keeps_shared() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let (m1, p1) = sealed_on(1, None);
@@ -2320,6 +2481,9 @@ mod tests {
     /// written.
     #[test]
     fn a_repository_laid_out_before_975_is_refused() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let (m, p) = sealed_on(0, None);
@@ -2349,7 +2513,7 @@ mod tests {
             let text = e.to_string();
             assert!(
                 matches!(&e, Error::UnsupportedRepositoryLayout { found, required, .. }
-                    if found.contains("before #975") && required.contains("tessera-repository 2")),
+                    if found.contains("before #975") && required.contains("tessera-repository 3")),
                 "{e}"
             );
             assert!(text.contains("import the source products again"), "{text}");
@@ -2379,7 +2543,7 @@ mod tests {
         let repo = Repository::init(dir.path()).unwrap();
         assert_eq!(
             std::fs::read(dir.path().join(LAYOUT)).unwrap(),
-            LAYOUT_V2.as_bytes()
+            LAYOUT_V3.as_bytes()
         );
         std::fs::remove_file(dir.path().join(LAYOUT)).unwrap();
         assert!(matches!(
@@ -2398,6 +2562,9 @@ mod tests {
     }
     #[test]
     fn gc_marks_product_pins_independently_of_lineages() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let (m, payloads) = sealed_on(0, None);
@@ -2421,6 +2588,9 @@ mod tests {
 
     #[test]
     fn stray_entries_in_either_ref_namespace_abort_gc() {
+        if isolated() {
+            return;
+        }
         for (entry, directory) in [
             ("refs/stray", false),
             ("refs/stray", true),
@@ -2447,6 +2617,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinks_are_not_regular_ref_files() {
+        if isolated() {
+            return;
+        }
         use std::os::unix::fs::symlink;
         for entry in ["refs/lineages/x", "refs/pins/x", "refs/other"] {
             let dir = tempfile::tempdir().unwrap();
@@ -2467,10 +2640,14 @@ mod tests {
 
     #[test]
     fn every_writer_refuses_other_layouts_before_touching_objects_or_tmp() {
+        if isolated() {
+            return;
+        }
         for marker in [
             Some("tessera-repository 1\n"),
-            Some("tessera-repository 3\n"),
-            Some("tessera-repository 2"),
+            Some("tessera-repository 2\n"),
+            Some("tessera-repository 4\n"),
+            Some("tessera-repository 3"),
             None,
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -2488,7 +2665,7 @@ mod tests {
             let refused = |e| {
                 assert!(
                     matches!(e, Error::UnsupportedRepositoryLayout { required, .. }
-                if required.contains("tessera-repository 2"))
+                if required.contains("tessera-repository 3"))
                 )
             };
             refused(Repository::open(dir.path()).err().unwrap());
@@ -2533,6 +2710,9 @@ mod tests {
 
     #[test]
     fn a_crash_at_every_step_of_init_can_be_retried() {
+        if isolated() {
+            return;
+        }
         for nested in [false, true] {
             let steps = {
                 let dir = tempfile::tempdir().unwrap();
@@ -2549,6 +2729,13 @@ mod tests {
                 for event in &events {
                     if let seam::Event::Rename { to, .. } = event {
                         published |= *to == root.join(LAYOUT);
+                        if *to == root.join(LAYOUT) {
+                            assert!(root.join(GC_LOCK).is_file());
+                            assert!(
+                                replay.undoable(dir.path(), &root.join(GC_LOCK)).is_empty(),
+                                "the GC lock must survive power loss before marker publication"
+                            );
+                        }
                     }
                     if let seam::Event::CreateDir(path) = event {
                         if ["objects", "refs", "log"]
@@ -2590,6 +2777,7 @@ mod tests {
                 }
                 match Repository::open(&root) {
                     Ok(repo) => {
+                        assert!(root.join(GC_LOCK).is_file());
                         assert!(repo.pins().unwrap().is_empty());
                         repo.gc().unwrap();
                     }
@@ -2618,6 +2806,9 @@ mod tests {
     /// the read-only preflight must not replace that check.
     #[test]
     fn init_checks_entries_under_the_writer_lock() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join(LOCK);
         let checks = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -2636,5 +2827,300 @@ mod tests {
         Repository::init(dir.path()).unwrap();
         drop(watching);
         assert_eq!(checks.get(), 2);
+    }
+    #[test]
+    fn gc_layout_initializes_a_stable_regular_lock_and_refuses_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("layout")).unwrap(),
+            b"tessera-repository 3\n"
+        );
+        let lock = dir.path().join("gc.lock");
+        assert!(std::fs::symlink_metadata(&lock).unwrap().is_file());
+        std::fs::write(&lock, b"stable inode").unwrap();
+        Repository::init(dir.path()).unwrap();
+        assert_eq!(std::fs::read(&lock).unwrap(), b"stable inode");
+        std::fs::remove_file(&lock).unwrap();
+        assert!(Repository::open(dir.path()).is_err());
+        assert!(Repository::init(dir.path()).is_err());
+        assert!(
+            !lock.exists(),
+            "neither open nor init repairs a published layout"
+        );
+        std::fs::create_dir(&lock).unwrap();
+        assert!(Repository::open(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_layout_init_refuses_a_dangling_lock_symlink_without_replacing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("gc.lock");
+        std::os::unix::fs::symlink("missing", &lock).unwrap();
+        assert!(matches!(
+            Repository::init(dir.path()),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert!(std::fs::symlink_metadata(lock)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!dir.path().join("layout").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_layout_open_refuses_a_symlink_swapped_after_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        repo.check_gc_lock().unwrap();
+        let lock = dir.path().join(GC_LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&target, &lock).unwrap();
+        assert!(matches!(
+            repo.open_gc_lock(false),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert_eq!(std::fs::read(target).unwrap(), b"untouched");
+    }
+
+    #[test]
+    fn gc_layout_refuses_layout_two_without_upgrading() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        std::fs::write(dir.path().join("layout"), b"tessera-repository 2\n").unwrap();
+        assert!(Repository::open(dir.path()).is_err());
+        assert!(Repository::init(dir.path()).is_err());
+        assert_eq!(
+            std::fs::read(dir.path().join("layout")).unwrap(),
+            b"tessera-repository 2\n"
+        );
+    }
+    #[test]
+    fn gc_shared_leases_retain_independent_and_task_lifetimes_without_writes() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let before = ref_state(dir.path());
+        let recording = seam::record_fs();
+        let a = repo.gc_read_lease().unwrap();
+        let b = repo.gc_read_lease().unwrap();
+        let task = a.clone();
+        assert!(recording.events().is_empty());
+        assert_eq!(ref_state(dir.path()), before);
+        let exclusive = File::open(dir.path().join(GC_LOCK)).unwrap();
+        let busy = || {
+            assert!(matches!(
+                exclusive.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ))
+        };
+        busy();
+        drop(a);
+        busy();
+        drop(b);
+        busy();
+        drop(task);
+        exclusive.try_lock().unwrap();
+        assert!(matches!(
+            repo.gc_read_lease(),
+            Err(Error::SnapshotBusy { .. })
+        ));
+        assert_eq!(
+            repo.gc_read_lease().unwrap_err().failure_class(),
+            tessera_core::error::FailureClass::Conflict
+        );
+        exclusive.unlock().unwrap();
+        drop(repo.gc_read_lease().unwrap());
+    }
+
+    #[test]
+    fn gc_shared_lease_cross_process_crash_releases_the_descriptor() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        let mut child = spawn_child(&["lease", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "READY");
+        let exclusive = File::open(dir.path().join(GC_LOCK)).unwrap();
+        assert!(matches!(
+            exclusive.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        exclusive.try_lock().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_shared_lease_uses_read_only_descriptor_and_allows_commits() {
+        if isolated() {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let lock = dir.path().join(GC_LOCK);
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let denied = OpenOptions::new().write(true).open(&lock).expect_err(
+            "0444 did not deny writes (root/CAP_DAC_OVERRIDE); run this fixture unprivileged",
+        );
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+        let lease = repo.gc_read_lease().unwrap();
+        let (m, p) = sealed_on(0, None);
+        repo.commit("while-reading", None, &m, &p).unwrap();
+        drop(lease);
+    }
+    #[test]
+    fn gc_busy_precedes_marking_releases_writer_and_preserves_forgotten_objects() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, tip) = with_first_version(dir.path());
+        let lease = repo.gc_read_lease().unwrap();
+        repo.forget(L).unwrap();
+        let before = objects(dir.path());
+        let recording = seam::record_fs();
+        let error = repo.gc().unwrap_err();
+        assert!(matches!(error, Error::GcBusy { .. }));
+        assert_eq!(
+            error.failure_class(),
+            tessera_core::error::FailureClass::Conflict
+        );
+        assert_eq!(
+            recording.events(),
+            [seam::Event::GcWriterWait, seam::Event::GcWriterAcquired]
+        );
+        assert_eq!(objects(dir.path()), before);
+        File::open(dir.path().join(LOCK))
+            .unwrap()
+            .try_lock()
+            .unwrap();
+        repo.get_manifest(&tip).unwrap();
+        let (m, p) = sealed_on(7, None);
+        repo.commit("compacted", None, &m, &p).unwrap();
+        drop(lease);
+        assert!(repo.gc().unwrap().reclaimed > 0);
+        assert!(!repo.has_object(&tip));
+    }
+
+    #[test]
+    fn gc_waits_for_writer_without_blocking_readers_then_refuses_busy() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // No scheduler race: observe events emitted only after each actual acquisition.
+        let recording = seam::record_fs();
+        let lock = dir.path().join(LOCK);
+        let watching = seam::watch(move |event| {
+            if matches!(event, seam::Event::GcLeaseAcquired) {
+                assert!(matches!(
+                    File::open(&lock).unwrap().try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+            }
+        });
+        repo.gc().unwrap();
+        drop(watching);
+        assert_eq!(
+            &recording.events()[..3],
+            &[
+                seam::Event::GcWriterWait,
+                seam::Event::GcWriterAcquired,
+                seam::Event::GcLeaseAcquired
+            ]
+        );
+        drop(recording);
+        let writer = File::open(dir.path().join(LOCK)).unwrap();
+        writer.lock().unwrap();
+        let mut child = spawn_child(&["gated-gc", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "WAITING");
+        let lease = repo.gc_read_lease().unwrap();
+        writer.unlock().unwrap();
+        assert_eq!(results(&mut out), ["BUSY"]);
+        assert!(child.wait().unwrap().success());
+        File::open(dir.path().join(LOCK))
+            .unwrap()
+            .try_lock()
+            .unwrap();
+        drop(lease);
+    }
+
+    #[test]
+    fn gc_exclusive_refuses_admission_before_any_ref_read() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // Resolving this ref would fail; admission must instead fail on the lease.
+        std::fs::write(dir.path().join("refs/lineages/broken"), b"broken").unwrap();
+        let mut child = spawn_child(&["gated-gc", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "SWEEP");
+        assert!(matches!(
+            repo.gc_read_lease(),
+            Err(Error::SnapshotBusy { .. })
+        ));
+        // Remove the corrupt fixture before allowing the mark to start.
+        std::fs::remove_file(dir.path().join("refs/lineages/broken")).unwrap();
+        child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        assert_eq!(results(&mut out), ["DONE"]);
+        assert!(child.wait().unwrap().success());
+        drop(repo.gc_read_lease().unwrap());
+    }
+
+    #[test]
+    fn gc_cross_process_readers_block_reclamation_until_crash() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, tip) = with_first_version(dir.path());
+        let mut child = spawn_child(&["lease", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "READY");
+        repo.forget(L).unwrap();
+        assert!(matches!(repo.gc(), Err(Error::GcBusy { .. })));
+        assert!(repo.has_object(&tip));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(repo.gc().unwrap().reclaimed > 0);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn gc_lock_symlinks_are_refused_without_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        let lock = dir.path().join(GC_LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::write(&outside, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&outside, &lock).unwrap();
+        assert!(matches!(
+            Repository::open(dir.path()),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert!(matches!(
+            Repository::init(dir.path()),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert_eq!(std::fs::read(outside).unwrap(), b"untouched");
+        assert!(std::fs::symlink_metadata(lock)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

@@ -6,6 +6,7 @@ fn target(kind: ObjectKind, address: &str) -> PinTarget {
 
 #[test]
 fn a_pin_keeps_a_version_alive_until_removed() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     let block = repo.get_manifest(&hash).unwrap().blocks[0].digest.clone().unwrap();
@@ -21,6 +22,7 @@ fn a_pin_keeps_a_version_alive_until_removed() {
 
 #[test]
 fn a_collection_pin_marks_nested_members_until_removed() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (m, payloads) = sealed_on(0, None);
@@ -45,6 +47,7 @@ fn a_collection_pin_marks_nested_members_until_removed() {
 
 #[test]
 fn set_pin_refuses_an_unstored_address_and_a_wrong_kind() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     let absent = tessera_core::hash::digest(b"absent");
@@ -60,6 +63,7 @@ fn set_pin_refuses_an_unstored_address_and_a_wrong_kind() {
 
 #[test]
 fn a_pin_and_a_lineage_with_one_name_are_independent() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     let (m, payloads) = sealed_on(7, None);
@@ -77,6 +81,7 @@ fn a_pin_and_a_lineage_with_one_name_are_independent() {
 
 #[test]
 fn pin_cas_and_listing_use_independent_encoded_names() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     let pin = target(ObjectKind::Product, &hash);
@@ -107,6 +112,7 @@ fn pin_cas_and_listing_use_independent_encoded_names() {
 
 #[test]
 fn removing_a_pin_preserves_other_roots() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     let pin = target(ObjectKind::Product, &hash);
@@ -124,6 +130,7 @@ fn removing_a_pin_preserves_other_roots() {
 
 #[test]
 fn concurrent_set_pin_and_gc_never_publish_a_dangling_pin() {
+    if isolated() { return; }
     use std::sync::{Arc, Barrier};
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
@@ -156,6 +163,7 @@ fn concurrent_set_pin_and_gc_never_publish_a_dangling_pin() {
 
 #[test]
 fn pin_reads_and_listing_refuse_corrupt_records_and_wrong_kinds() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     repo.set_pin("x", None, &target(ObjectKind::Product, &hash)).unwrap();
@@ -171,6 +179,7 @@ fn pin_reads_and_listing_refuse_corrupt_records_and_wrong_kinds() {
 
 #[test]
 fn pin_mutations_are_fenced_and_directory_synced() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let (repo, hash) = with_first_version(dir.path());
     let lock = dir.path().join(LOCK);

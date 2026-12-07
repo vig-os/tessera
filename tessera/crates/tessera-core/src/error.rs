@@ -595,6 +595,21 @@ pub enum Error {
         required: String,
     },
 
+    /// Reclamation found a shared reader; no mark or sweep ran and the writer lock was released.
+    #[error("repository {} has active GC readers", root.display())]
+    GcBusy { root: std::path::PathBuf },
+
+    /// Snapshot admission found an exclusive GC lease; no ref was resolved. No automatic retry.
+    #[error("repository {} is busy collecting garbage", root.display())]
+    SnapshotBusy { root: std::path::PathBuf },
+
+    /// A layout-3 repository lacks its stable regular GC lock. Reads never repair it.
+    #[error("invalid repository GC lock {}: {reason}", path.display())]
+    InvalidGcLock {
+        path: std::path::PathBuf,
+        reason: String,
+    },
+
     /// An append to a write session whose block `name` is `quarantined`, or its parent or child (the
     /// leaf rule, ADR-0063), where `quarantined` is held in the recovery quarantine directory
     /// `quarantine`: a journal tail `WriteSession::recover` could not replay, kept for repair by
@@ -632,11 +647,11 @@ pub enum FailureClass {
     Other,
     /// The requested backend is not compiled into this build.
     BackendUnavailable,
-    /// The observed ref moved; reread before rebuilding or reconsidering the operation.
+    /// The observed ref moved, or repository work is busy; explicitly reconsider the operation.
     Conflict,
     /// The requested write or object access violates a rule.
     RuleRefusal,
-    /// A stored ref, its target or a store walk is damaged, unreadable or unsupported.
+    /// Stored repository metadata, targets or walks are damaged, unreadable or unsupported.
     StoreDamaged,
 }
 
@@ -649,7 +664,7 @@ impl Error {
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
             Self::DecoderResolution { .. } => RuleRefusal,
-            Self::RefMoved { .. } => Conflict,
+            Self::RefMoved { .. } | Self::SnapshotBusy { .. } | Self::GcBusy { .. } => Conflict,
             Self::LineageKindMismatch { .. }
             | Self::ObjectKindMismatch { .. }
             | Self::MemberKindMismatch { .. }
@@ -665,6 +680,7 @@ impl Error {
             | Self::GcAborted { .. }
             | Self::HistoryAborted { .. }
             | Self::UnsupportedRepositoryLayout { .. }
+            | Self::InvalidGcLock { .. }
             | Self::RefKindMismatch { .. }
             | Self::RefTargetUnreadable { .. } => StoreDamaged,
             Self::PyramidContract { .. }

@@ -4,7 +4,7 @@ Exit 4 means conflict, 5 rule refusal, and 6 damaged or unsupported store.
 ```console
 $ tessera pin ls unmarked
 ? 6
-error: repository unmarked has the layout no marker (possibly before #975; unmarked repositories are refused), and this build reads only `tessera-repository 2` (typed, namespaced refs, ADR-0067); there is no migration: create a new repository (`tessera init`) and import the source products again
+error: repository unmarked has the layout no marker (possibly before #975; unmarked repositories are refused), and this build reads only `tessera-repository 3` (GC lease, ADR-0069); there is no migration: create a new repository (`tessera init`) and import the source products again
 
 $ tessera init repo
 initialized tessera repository at repo

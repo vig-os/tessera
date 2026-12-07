@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Optional `pyramid` schema key and `PyramidContract` / `SampleModel` exports declare planar pyramid,
   sample, source-edge structure and recipe constraints; refusals return `Error::PyramidContract` (#1068).
+- Repository GC read leases retain snapshot objects across tasks and processes; busy GC and admission refuse explicitly.
 
 ### Changed
 
+- **Breaking:** repository layout 3 requires a durable stable `gc.lock`. Export with the old build, then import
+  into a new repository; no in-place migration is provided.
 - **Breaking Rust API:** decoder classification now takes an explicit lane; `LANES` replaces the global
   `IN_DIGEST`/`EXCLUDED` tables, and `lane_preimage`/`lane_preimage_in` require the lane argument (#1063).
   `classification` returns typed `Classification` decisions; lane membership uses typed package slices.
