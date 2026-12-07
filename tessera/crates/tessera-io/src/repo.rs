@@ -72,6 +72,9 @@ use crate::durable::{create_dirs_durable, remove_file, sync_dir, write_durable_v
 use crate::BlockPayload;
 
 mod collection_commit;
+// Exercise the private ADR-0070 primitives until publication/recovery land together in P7 (#1123).
+#[cfg(all(test, unix))]
+pub(crate) mod domain;
 mod gc_lease;
 mod pins;
 pub use collection_commit::{HistoryEdge, HistoryEntry, NewMember};

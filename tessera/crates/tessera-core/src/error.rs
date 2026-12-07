@@ -604,6 +604,17 @@ pub enum Error {
         required: String,
     },
 
+    /// Another coordinator or frozen reader owns the stable domain fence. No automatic retry.
+    #[error("repository {} coordinator is busy", root.display())]
+    CoordinatorBusy { root: std::path::PathBuf },
+
+    /// Layout-4 identity or stable coordinator fence is missing or malformed; never repaired on open.
+    #[error("invalid commit domain {}: {reason}", root.display())]
+    InvalidCommitDomain {
+        root: std::path::PathBuf,
+        reason: String,
+    },
+
     /// Reclamation found a shared reader; no mark or sweep ran and the writer lock was released.
     #[error("repository {} has active GC readers", root.display())]
     GcBusy { root: std::path::PathBuf },
@@ -673,7 +684,10 @@ impl Error {
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
             Self::DecoderResolution { .. } | Self::ScanOptions { .. } => RuleRefusal,
-            Self::RefMoved { .. } | Self::SnapshotBusy { .. } | Self::GcBusy { .. } => Conflict,
+            Self::RefMoved { .. }
+            | Self::SnapshotBusy { .. }
+            | Self::GcBusy { .. }
+            | Self::CoordinatorBusy { .. } => Conflict,
             Self::LineageKindMismatch { .. }
             | Self::ObjectKindMismatch { .. }
             | Self::MemberKindMismatch { .. }
@@ -690,6 +704,7 @@ impl Error {
             | Self::HistoryAborted { .. }
             | Self::UnsupportedRepositoryLayout { .. }
             | Self::InvalidGcLock { .. }
+            | Self::InvalidCommitDomain { .. }
             | Self::RefKindMismatch { .. }
             | Self::RefTargetUnreadable { .. } => StoreDamaged,
             Self::PyramidContract { .. }
