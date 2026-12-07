@@ -838,12 +838,94 @@ fn imaging_base(with: Vec<FieldSpec>) -> Vec<FieldSpec> {
     fields
 }
 
+/// Slide-pyramid schema data (ADR-0068 §1); conversion facts and parent resolution belong to #1078.
+fn wsi_schema() -> ProductSchema {
+    ProductSchema {
+        fields: vec![
+            FieldSpec::required(
+                "sample_model",
+                "Explicit logical sample interpretation",
+                "string",
+            ),
+            FieldSpec::required("channel_names", "Ordered channel identities", "json"),
+            FieldSpec::recommended("scanner_manufacturer", "Scanner manufacturer", "string")
+                .inheritable(),
+            FieldSpec::recommended("scanner_model", "Scanner model", "string").inheritable(),
+            FieldSpec::recommended("objective_power", "Objective magnification", "float64"),
+            FieldSpec::optional("scanner_serial", "Scanner serial number", "string")
+                .with_sensitivity(Sensitivity::Coded)
+                .inheritable(),
+            FieldSpec::optional("acquired_at", "Acquisition timestamp", "string")
+                .with_sensitivity(Sensitivity::Sensitive)
+                .inheritable(),
+            FieldSpec::optional("slide_id", "Slide identifier", "string")
+                .with_sensitivity(Sensitivity::Identifying)
+                .inheritable(),
+        ],
+        blocks: vec![one(
+            "image",
+            Some(BlockKind::Array),
+            "Numbered slide pyramid levels",
+        )],
+        requires_generation: true,
+        pyramid: Some(PyramidContract {
+            prefix: "image".into(),
+            axes: vec!["y".into(), "x".into(), "c".into()],
+            spatial_axes: vec!["y".into(), "x".into()],
+            frame: ["um".into(), "LPS".into(), "scanner".into()],
+            model_field: "sample_model".into(),
+            names_field: "channel_names".into(),
+            models: [
+                (
+                    "rgb",
+                    SampleModel {
+                        dtypes: vec!["uint8".into()],
+                        channels: Some(3),
+                        names: vec!["R".into(), "G".into(), "B".into()],
+                    },
+                ),
+                (
+                    "gray",
+                    SampleModel {
+                        dtypes: vec!["uint8".into(), "uint16".into()],
+                        channels: Some(1),
+                        names: vec![],
+                    },
+                ),
+                (
+                    "multichannel",
+                    SampleModel {
+                        dtypes: vec!["uint8".into(), "uint16".into()],
+                        channels: None,
+                        names: vec![],
+                    },
+                ),
+            ]
+            .into_iter()
+            .map(|(name, model)| (name.into(), model))
+            .collect(),
+            source_role: "derived_from".into(),
+            config_keys: vec![
+                "ingest_decoder".into(),
+                "upstream_conversion".into(),
+                "level_mapping".into(),
+            ],
+        }),
+        ..schema(
+            "wsi",
+            "1.0.0",
+            "Slide pyramid with explicit samples, physical geometry and conversion provenance.",
+        )
+    }
+}
+
 /// The built-in product schemas. Each declares its required block(s) + key fields; all are
-/// versioned `1.0` and evolve additively (new optional fields/blocks only). See ROADMAP P1 +
+/// versioned independently and evolve additively (new optional fields/blocks only). See ROADMAP P1 +
 /// ADR-0029 §5 (the multi-dimensional `dynamic_pet`/`diffusion_mri`/`multicontrast_mri` set).
 fn builtin_schemas() -> Vec<ProductSchema> {
     use BlockKind::{Array, Blob, Table};
     vec![
+        wsi_schema(),
         ProductSchema {
             // A blob is opaque (no parsed metadata), so operator-supplied context is what makes a
             // preserved file Reusable — `study` is *recommended* (a warn nudge), never required (the
@@ -1430,10 +1512,11 @@ mod tests {
             "blob",              // ADR-0038 opaque preservation tier
             "table",             // ADR-0056 §7 generic ingest — the table primitive
             "array",             // ADR-0056 §7 generic ingest — the array primitive
+            "wsi",               // ADR-0068 slide pyramid
         ] {
             assert!(r.get(p).is_some(), "missing built-in schema '{p}'");
         }
-        assert_eq!(r.products().count(), 16);
+        assert_eq!(r.products().count(), 17);
     }
 
     #[test]

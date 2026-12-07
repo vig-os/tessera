@@ -18,6 +18,7 @@
 | [`spectrum`](#spectrum) | 1.0 | no | An energy / positronium-lifetime / TOF histogram. |
 | [`table`](#table) | 1.0 | no | A generically-ingested flat table — structural preservation, semantics still to be attached. |
 | [`transform`](#transform) | 1.0 | no | A spatial transform / registration result. |
+| [`wsi`](#wsi) | 1.0.0 | yes | Slide pyramid with explicit samples, physical geometry and conversion provenance. |
 
 ### array
 
@@ -225,3 +226,24 @@ _No schema metadata fields._
 | block role | kind | min | description |
 | --- | --- | --- | --- |
 | `transform` | array or table | 1 | Spatial transform: affine (table) or deformation field (array) |
+
+### wsi
+
+Slide pyramid with explicit samples, physical geometry and conversion provenance.
+
+Requires a **generation record** (ADR-0058 §3): a product of this kind must say how it was made, and sealing without one is a hard error.
+
+| field | tier | dtype | range | unit | sensitivity | description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sample_model` | **required** | string | — | — | Public | Explicit logical sample interpretation |
+| `channel_names` | **required** | json | — | — | Public | Ordered channel identities |
+| `scanner_manufacturer` | recommended | string | — | — | Public | Scanner manufacturer |
+| `scanner_model` | recommended | string | — | — | Public | Scanner model |
+| `objective_power` | recommended | float64 | — | — | Public | Objective magnification |
+| `scanner_serial` | optional | string | — | — | Coded | Scanner serial number |
+| `acquired_at` | optional | string | — | — | Sensitive | Acquisition timestamp |
+| `slide_id` | optional | string | — | — | Identifying | Slide identifier |
+
+| block role | kind | min | description |
+| --- | --- | --- | --- |
+| `image` | array | 1 | Numbered slide pyramid levels |

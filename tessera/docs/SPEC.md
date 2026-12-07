@@ -319,6 +319,24 @@ shape, default 64³), `axes`, and `codec` (one of `"pcodec"`, `"zstd"`, `"auto"`
 A reader MAY decode only a sub-region by reconstructing the store and reading the intersecting chunks
 — independent of the codec.
 
+### Whole-slide pyramid schema (ADR-0068)
+
+Built-in `wsi` version `1.0.0` describes the slide pyramid only. It requires contiguous array blocks
+`image/0` through `image/(N-1)`, C-order `[y,x,c]`, positive extents and explicit `spatial_axes = ["y","x"]`.
+Each level stores a slide-local `um` / `LPS` / `scanner` world frame; readers use `ResolvedLevelGeometry`
+with those stored frames, including anisotropic factors and source translations, rather than assuming `2^k`.
+Dtype and channel count are constant across levels. Required metadata `sample_model` selects `rgb`
+(`uint8`, three channels named `R,G,B`), `gray` (`uint8` or `uint16`, one named channel), or `multichannel`
+(`uint8` or `uint16`, distinct non-empty channel names matching c). No colour interpretation is inferred.
+
+A `derived_from` source edge needs a non-empty lineage reference and canonical lowercase `blake3:` seal pin.
+Generation config requires non-empty object, array or string entries `ingest_decoder`, `upstream_conversion`
+and `level_mapping`; numeric and boolean placeholders fail validation. These are structural requirements:
+parent blob verification and conversion-fact validation belong to #1078. No OME-Zarr ingest route is added here.
+Scanner metadata tiers and recommendations appear in the generated reference; unknown vendor fields remain
+unclassified, without a public declaration. Cells, polygons and embeddings belong to consumer schemas.
+The deliberate new `wsi` digest golden pins serialized schema identity; existing schema and corpus pins stay unchanged.
+
 ## 5b. Table block payload (Vortex)
 A block with `kind == "table"` stores its columns as a **single chunked Vortex file** (ADR-0024,
 ADR-0026) — the exact bytes a [Vortex](https://github.com/spiraldb/vortex) reader opens. The table
