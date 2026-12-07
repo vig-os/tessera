@@ -1070,25 +1070,22 @@ csv = ["new", "old"]
 
     #[test]
     fn invalid_or_unmatched_manifest_versions_and_invalid_locked_versions_refuse() {
-        let pkgs = renamed_fixture("2.0.0");
-        for replacement in ["version = 'invalid'", "version = 2", "version = '4'"] {
-            let member = RENAMED_MEMBER.replace("version = \"2\"", replacement);
-            assert!(matches!(declared_roots(&member, RENAMED_WORKSPACE, &pkgs),
+        let pkgs = lock_fixture();
+        for replacement in ["version = 'invalid'", "version = 1", "version = '4'"] {
+            let workspace = DECLARED_WORKSPACE.replace("version = \"1\"", replacement);
+            assert!(matches!(declared_roots(DECLARED_MEMBER, &workspace, &pkgs),
                 Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv"));
         }
         let mut broken = pkgs;
-        for p in &mut broken {
-            if p.version == "2.0.0" {
-                p.version = "invalid".into();
-            }
-            for edge in &mut p.deps {
-                if edge.version.as_deref() == Some("2.0.0") {
-                    edge.version = Some("invalid".into());
-                }
-            }
-        }
+        let owner = broken.iter_mut().find(|p| p.name == "reader").unwrap();
+        owner.deps[0].version = Some("invalid".into());
+        broken
+            .iter_mut()
+            .find(|p| p.source.as_deref() == Some(DEFAULT_REGISTRY))
+            .unwrap()
+            .version = "invalid".into();
         assert!(
-            matches!(declared_roots(RENAMED_MEMBER, RENAMED_WORKSPACE, &broken),
+            matches!(declared_roots(DECLARED_MEMBER, DECLARED_WORKSPACE, &broken),
             Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv")
         );
     }
