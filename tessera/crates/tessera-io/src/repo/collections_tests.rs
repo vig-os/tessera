@@ -345,7 +345,7 @@ fn every_collection_writer_refuses_an_incompatible_layout() {
     let repo = Repository::init(dir.path()).unwrap();
     let c = collection("c", vec![]);
     let seal = repo.put_collection(&c).unwrap();
-    std::fs::write(dir.path().join("layout"), b"tessera-repository 3\n").unwrap();
+    std::fs::write(dir.path().join("layout"), b"tessera-repository 4\n").unwrap();
     let before = objects(dir.path());
     assert!(matches!(
         repo.put_collection(&c),

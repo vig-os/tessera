@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** repository layout 3 requires a stable GC lock. Earlier layouts are refused; export with the old
+  build, then import into a new repository. No in-place migration is provided.
+
 ## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-io-v0.1.0-alpha.8...tessera-io-v0.1.0-alpha.9) - 2026-12-06
 
 ### Added

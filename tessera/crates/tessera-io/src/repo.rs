@@ -4,11 +4,12 @@
 //!
 //! ```text
 //! objects/<alg>/<aa>/<rest-of-hex>   write-once content-addressed objects (blocks AND manifests)
-//! layout                             tessera-repository 2
+//! layout                             tessera-repository 3
 //! refs/lineages/<enc>                 <kind> <address> LF (mutable, CAS)
 //! refs/pins/<enc>                     <kind> <address> LF (durable gc roots, CAS)
 //! log/lineages/<enc>.jsonl            rebuildable cache: one line per commit (NOT canonical)
 //! lock                               the writer lock (empty; see below)
+//! gc.lock                            stable regular file for GC leases (ADR-0069)
 //! tmp/                               a writer's temp files; whatever is here is crash debris
 //! ```
 //!
@@ -74,6 +75,8 @@ pub use pins::PinTarget;
 
 /// The writer lock file, under the repository root.
 const LOCK: &str = "lock";
+/// Stable reclamation coordination file (ADR-0069). Never replaced after publication.
+const GC_LOCK: &str = "gc.lock";
 /// The directory of a writer's temp files, under the repository root: on the filesystem of
 /// `objects/` and `refs/` (so a rename into either never crosses one), and outside both (so no
 /// listing of either ever sees a temp file).
@@ -83,7 +86,7 @@ const SUPERSEDES: &str = "supersedes";
 /// The layout marker under the repository root (ADR-0067 D1).
 const LAYOUT: &str = "layout";
 /// The only layout this build reads or writes. No migration is provided.
-const LAYOUT_V2: &str = "tessera-repository 2\n";
+const LAYOUT_V3: &str = "tessera-repository 3\n";
 /// The longest encoded ref name: 255 less the log cache's `.jsonl` suffix.
 pub const MAX_REF_FILE_NAME: usize = 249;
 /// The longest encoded lineage name, shared with pins.
@@ -271,14 +274,16 @@ impl Version {
 }
 
 impl Repository {
-    /// Create a layout-2 repository, or open an existing layout-2 repository.
+    /// Create a layout-3 repository, or open an existing layout-3 repository.
     /// An unmarked directory may hold no ref, log or object entries. Every other layout
     /// is [`Error::UnsupportedRepositoryLayout`]; no conversion is attempted.
     /// Initialization and all subsequent writes use the same repository writer lock.
     /// Refusal is checked before creating that lock file, then validated again under it.
     /// The marker is atomically published and fsync'd before the namespace skeleton;
     /// after a crash, call `init` again to finish any missing directories. Before marker
-    /// publication only lock and temporary files can remain; neither prevents retry.
+    /// publication only lock files and temporary files can remain; neither prevents retry.
+    /// The stable GC lock is durable before the marker and is never replaced. A published
+    /// layout with a missing or nonregular GC lock is [`Error::InvalidGcLock`], never repaired.
     /// `open` may refuse an incomplete skeleton; it never finishes initialization.
     pub fn init(root: &Path) -> Result<Repository> {
         let repo = Repository {
@@ -295,9 +300,9 @@ impl Repository {
         Ok(repo)
     }
 
-    /// Open an existing layout-2 repository without writing anything.
+    /// Open an existing layout-3 repository without writing anything.
     /// Every other marker, including a missing marker in an empty directory, is refused.
-    /// A layout-2 marker with a missing skeleton directory is an incomplete initialization:
+    /// A layout-3 marker with a missing skeleton directory is an incomplete initialization:
     /// [`init`](Self::init) can finish it; `open` refuses it with an actionable error.
     /// Ref corruption is reported when a ref is read or by `gc`, so a corrupt lineage
     /// can still be removed with [`forget`](Self::forget).
@@ -321,14 +326,14 @@ impl Repository {
         Error::UnsupportedRepositoryLayout {
             root: self.root.clone(),
             found,
-            required: "`tessera-repository 2` (typed, namespaced refs, ADR-0067)".into(),
+            required: "`tessera-repository 3` (GC lease, ADR-0069)".into(),
         }
     }
 
     /// Read the marker exactly; an unmarked directory is never opened as a repository.
     fn layout(&self) -> Result<()> {
         match std::fs::read(self.root.join(LAYOUT)) {
-            Ok(bytes) if bytes == LAYOUT_V2.as_bytes() => Ok(()),
+            Ok(bytes) if bytes == LAYOUT_V3.as_bytes() => self.check_gc_lock(),
             Ok(bytes) => Err(self.unsupported_layout(format!(
                 "{:?} (its `{LAYOUT}` file)",
                 String::from_utf8_lossy(&bytes)
@@ -338,6 +343,48 @@ impl Repository {
             )),
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn check_gc_lock(&self) -> Result<()> {
+        self.open_gc_lock(false).map(drop)
+    }
+
+    /// Validate the descriptor itself; path metadata cannot prevent a replacement race.
+    #[cfg(unix)]
+    fn open_gc_lock(&self, writable: bool) -> Result<File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = self.root.join(GC_LOCK);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(writable)
+            // NONBLOCK also prevents a substituted FIFO from blocking before fstat.
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .open(&path)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ELOOP)
+                    || std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file())
+                {
+                    Error::InvalidGcLock {
+                        path: path.clone(),
+                        reason: error.to_string(),
+                    }
+                } else {
+                    error.into()
+                }
+            })?;
+        if !file.metadata()?.is_file() {
+            return Err(Error::InvalidGcLock {
+                path,
+                reason: "not a regular file".into(),
+            });
+        }
+        Ok(file)
+    }
+
+    #[cfg(not(unix))]
+    fn open_gc_lock(&self, _writable: bool) -> Result<File> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
     }
 
     /// Only `init` may write the first marker, and only with no repository entries.
@@ -389,10 +436,22 @@ impl Repository {
         }
         if initialize {
             if !self.root.join(LAYOUT).exists() {
+                // Publish and sync the stable lock before the layout can advertise it.
+                // A crash before the marker may leave this file; never replace its inode.
+                match std::fs::symlink_metadata(self.root.join(GC_LOCK)) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        write_durable_via(&tmp.join(GC_LOCK), &self.root.join(GC_LOCK), b"")?;
+                    }
+                    Err(error) => return Err(error.into()),
+                    Ok(_) => {}
+                }
+                self.check_gc_lock()?;
+                self.open_gc_lock(false)?.sync_all()?;
+                sync_dir(&self.root)?;
                 write_durable_via(
                     &tmp.join(LAYOUT),
                     &self.root.join(LAYOUT),
-                    LAYOUT_V2.as_bytes(),
+                    LAYOUT_V3.as_bytes(),
                 )?;
             }
             // A previous initializer may have died just after the marker rename.
@@ -1342,6 +1401,26 @@ mod tests {
     /// the test runs, so the first line a child prints shares a line with it.
     const SAY: &str = "@@946 ";
 
+    /// Other libtest threads can fork with a held descriptor before CLOEXEC closes it.
+    /// Run release-sensitive cases alone so no unrelated child can extend their locks.
+    pub(super) fn isolated() -> bool {
+        let name = std::thread::current().name().unwrap().to_owned();
+        assert!(
+            name.starts_with("repo::"),
+            "isolation requires a named libtest case"
+        );
+        if std::env::var("TESSERA_REPO_ISOLATED_TEST").as_deref() == Ok(name.as_str()) {
+            return false;
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+            .env("TESSERA_REPO_ISOLATED_TEST", &name)
+            .status()
+            .unwrap();
+        assert!(status.success(), "isolated {name}: {status}");
+        true
+    }
+
     /// Print one protocol line to the parent.
     fn say(line: &str) {
         println!("{SAY}{line}"); // guardrails-ok: stdout is the child-to-parent channel
@@ -1684,6 +1763,9 @@ mod tests {
     /// file can't take it (what a concurrent `gc` or commit would wait on).
     #[test]
     fn a_commit_holds_the_writer_lock_at_every_step() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let (repo, v0) = with_first_version(dir.path());
         let lock = dir.path().join(LOCK);
@@ -2349,7 +2431,7 @@ mod tests {
             let text = e.to_string();
             assert!(
                 matches!(&e, Error::UnsupportedRepositoryLayout { found, required, .. }
-                    if found.contains("before #975") && required.contains("tessera-repository 2")),
+                    if found.contains("before #975") && required.contains("tessera-repository 3")),
                 "{e}"
             );
             assert!(text.contains("import the source products again"), "{text}");
@@ -2379,7 +2461,7 @@ mod tests {
         let repo = Repository::init(dir.path()).unwrap();
         assert_eq!(
             std::fs::read(dir.path().join(LAYOUT)).unwrap(),
-            LAYOUT_V2.as_bytes()
+            LAYOUT_V3.as_bytes()
         );
         std::fs::remove_file(dir.path().join(LAYOUT)).unwrap();
         assert!(matches!(
@@ -2469,8 +2551,9 @@ mod tests {
     fn every_writer_refuses_other_layouts_before_touching_objects_or_tmp() {
         for marker in [
             Some("tessera-repository 1\n"),
-            Some("tessera-repository 3\n"),
-            Some("tessera-repository 2"),
+            Some("tessera-repository 2\n"),
+            Some("tessera-repository 4\n"),
+            Some("tessera-repository 3"),
             None,
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -2488,7 +2571,7 @@ mod tests {
             let refused = |e| {
                 assert!(
                     matches!(e, Error::UnsupportedRepositoryLayout { required, .. }
-                if required.contains("tessera-repository 2"))
+                if required.contains("tessera-repository 3"))
                 )
             };
             refused(Repository::open(dir.path()).err().unwrap());
@@ -2549,6 +2632,13 @@ mod tests {
                 for event in &events {
                     if let seam::Event::Rename { to, .. } = event {
                         published |= *to == root.join(LAYOUT);
+                        if *to == root.join(LAYOUT) {
+                            assert!(root.join(GC_LOCK).is_file());
+                            assert!(
+                                replay.undoable(dir.path(), &root.join(GC_LOCK)).is_empty(),
+                                "the GC lock must survive power loss before marker publication"
+                            );
+                        }
                     }
                     if let seam::Event::CreateDir(path) = event {
                         if ["objects", "refs", "log"]
@@ -2590,6 +2680,7 @@ mod tests {
                 }
                 match Repository::open(&root) {
                     Ok(repo) => {
+                        assert!(root.join(GC_LOCK).is_file());
                         assert!(repo.pins().unwrap().is_empty());
                         repo.gc().unwrap();
                     }
@@ -2636,5 +2727,76 @@ mod tests {
         Repository::init(dir.path()).unwrap();
         drop(watching);
         assert_eq!(checks.get(), 2);
+    }
+    #[test]
+    fn gc_layout_initializes_a_stable_regular_lock_and_refuses_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("layout")).unwrap(),
+            b"tessera-repository 3\n"
+        );
+        let lock = dir.path().join("gc.lock");
+        assert!(std::fs::symlink_metadata(&lock).unwrap().is_file());
+        std::fs::write(&lock, b"stable inode").unwrap();
+        Repository::init(dir.path()).unwrap();
+        assert_eq!(std::fs::read(&lock).unwrap(), b"stable inode");
+        std::fs::remove_file(&lock).unwrap();
+        assert!(Repository::open(dir.path()).is_err());
+        assert!(Repository::init(dir.path()).is_err());
+        assert!(
+            !lock.exists(),
+            "neither open nor init repairs a published layout"
+        );
+        std::fs::create_dir(&lock).unwrap();
+        assert!(Repository::open(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_layout_init_refuses_a_dangling_lock_symlink_without_replacing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("gc.lock");
+        std::os::unix::fs::symlink("missing", &lock).unwrap();
+        assert!(matches!(
+            Repository::init(dir.path()),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert!(std::fs::symlink_metadata(lock)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!dir.path().join("layout").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_layout_open_refuses_a_symlink_swapped_after_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        repo.check_gc_lock().unwrap();
+        let lock = dir.path().join(GC_LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&target, &lock).unwrap();
+        assert!(matches!(
+            repo.open_gc_lock(false),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert_eq!(std::fs::read(target).unwrap(), b"untouched");
+    }
+
+    #[test]
+    fn gc_layout_refuses_layout_two_without_upgrading() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        std::fs::write(dir.path().join("layout"), b"tessera-repository 2\n").unwrap();
+        assert!(Repository::open(dir.path()).is_err());
+        assert!(Repository::init(dir.path()).is_err());
+        assert_eq!(
+            std::fs::read(dir.path().join("layout")).unwrap(),
+            b"tessera-repository 2\n"
+        );
     }
 }

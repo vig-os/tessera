@@ -595,6 +595,13 @@ pub enum Error {
         required: String,
     },
 
+    /// A layout-3 repository lacks its stable regular GC lock. Reads never repair it.
+    #[error("invalid repository GC lock {}: {reason}", path.display())]
+    InvalidGcLock {
+        path: std::path::PathBuf,
+        reason: String,
+    },
+
     /// An append to a write session whose block `name` is `quarantined`, or its parent or child (the
     /// leaf rule, ADR-0063), where `quarantined` is held in the recovery quarantine directory
     /// `quarantine`: a journal tail `WriteSession::recover` could not replay, kept for repair by
@@ -665,6 +672,7 @@ impl Error {
             | Self::GcAborted { .. }
             | Self::HistoryAborted { .. }
             | Self::UnsupportedRepositoryLayout { .. }
+            | Self::InvalidGcLock { .. }
             | Self::RefKindMismatch { .. }
             | Self::RefTargetUnreadable { .. } => StoreDamaged,
             Self::PyramidContract { .. }

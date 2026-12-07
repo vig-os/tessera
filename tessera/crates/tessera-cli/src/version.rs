@@ -1088,7 +1088,7 @@ mod tests {
             assert!(
                 matches!(e, Error::UnsupportedRepositoryLayout { .. })
                     && text.contains("before #975")
-                    && text.contains("tessera-repository 2")
+                    && text.contains("tessera-repository 3")
                     && text.contains("import the source products again"),
                 "{text}"
             );

@@ -65,7 +65,7 @@ every byte outside `a-z`, `0-9`, `-` and `_` is written `%` plus two lower-case 
 system too (macOS by default). An empty lineage, or one whose encoded name is longer than 249 bytes, is refused with
 `lineages ref '…' cannot name a file`; a product id needs 73.
 
-The root file `repo/layout` holds exactly `tessera-repository 2` followed by a line feed. Each ref holds exactly
+The root file `repo/layout` holds exactly `tessera-repository 3` followed by a line feed. Each ref holds exactly
 `<kind> SP blake3:<64 lower-case hex> LF`: one space, one final line feed, no other whitespace or trailing bytes.
 Kind is `product` or `collection`. A missing line feed, upper-case hex or an unknown kind is a corrupt ref.
 Every ref read checks its record kind against the object, refusing a disagreement with `RefKindMismatch`,
@@ -132,15 +132,15 @@ may reclaim it between calls; set then refuses it. Keep an existing root until t
 A stray entry under `refs/`, a non-regular file inside either namespace or a malformed record aborts `gc` before
 anything is deleted.
 
-Every verb refuses repositories at layout 1, without a marker or at any other layout. The error names the layout
-found and the required layout, 2. `open` refuses even an empty unmarked directory; only `init` creates the marker,
+Every verb refuses repositories at layout 1 or 2, without a marker or at any other layout. The error names the layout
+found and the required layout, 3. `open` refuses even an empty unmarked directory; only `init` creates the marker,
 in a directory without ref, log or object entries. `init` also refuses existing repositories at other layouts.
 
 There is no migration verb. Use the build that wrote the old repository to `seal` each lineage tip into a
 self-contained `.tsra`, then `init` a new repository with the current build and `import` those products into it.
-History edges travel with the sealed versions; the old repository stays unchanged. Builds from #990 onward
-refuse layout 2. Earlier builds do not check the marker and their `gc` can empty a layout-2 store: never run them
-against it.
+History edges travel with the sealed versions; the old repository stays unchanged. Older builds with a marker
+check refuse layout 3. Builds predating #990 do not check the marker and their `gc` can empty the store:
+never run them against it.
 
 The append-only guarantee is cryptographic, not conventional: a later version's `content_hash` carries a
 **consistency proof** that it is an append-only prefix extension of the earlier one (see

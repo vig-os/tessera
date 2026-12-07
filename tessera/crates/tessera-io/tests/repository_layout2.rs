@@ -25,7 +25,7 @@ fn layout1_is_refused_naming_found_and_required() {
     for result in [Repository::open(dir.path()), Repository::init(dir.path())] {
         assert!(
             matches!(result, Err(Error::UnsupportedRepositoryLayout { found, required, .. })
-            if found.contains("tessera-repository 1") && required.contains("tessera-repository 2"))
+            if found.contains("tessera-repository 1") && required.contains("tessera-repository 3"))
         );
     }
 }

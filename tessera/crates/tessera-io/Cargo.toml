@@ -53,6 +53,10 @@ tokio = { version = "1", features = ["rt", "net", "time"], optional = true }
 # verbs synchronous (reqwest spins its own runtime internally — no tokio coloring of our API).
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"], optional = true }
 
+# Platform-defined no-follow/close-on-exec flags for the stable GC lock.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 cloud = ["dep:object_store", "dep:tokio", "dep:reqwest"]
 

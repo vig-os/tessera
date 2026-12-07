@@ -7,14 +7,16 @@ collections. Changing a collection writes a new collection object and reuses unc
 
 ## Layout and initialization
 
-`tessera init REPO` creates repository layout 2. The `layout` marker contains
-`tessera-repository 2`; objects live under `objects/`, lineage tips under `refs/lineages/`, pins under
+`tessera init REPO` creates repository layout 3. The `layout` marker contains
+`tessera-repository 3`; objects live under `objects/`, lineage tips under `refs/lineages/`, pins under
 `refs/pins/`, and rebuildable lineage logs under `log/lineages/`. Each ref records a kind and seal.
 Names are percent-encoded injectively; empty names and names exceeding 249 encoded bytes are refused.
 A lineage and pin may have the same name independently.
+The stable regular `gc.lock` is durable before the marker is published. Opening a repository with a
+missing or nonregular GC lock is refused without repairing it.
 
 Other layouts are refused. There is no in-place migration: export products with the binary that wrote
-them, then import into a newly initialized repository. Never run older repository tools on layout 2.
+them, then import into a newly initialized repository. Never run older repository tools on layout 3.
 
 ## Committing collections
 
