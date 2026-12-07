@@ -109,17 +109,19 @@ struct DecodeLaneInfo {
     in_tree: bool,
 }
 
-fn collect() -> Info {
-    Info {
+fn collect() -> Result<Info> {
+    Ok(Info {
         tessera_version: env!("CARGO_PKG_VERSION"),
         format_version: tessera_core::manifest::TESSERA_VERSION,
         backends: BACKENDS_ENABLED
             .iter()
-            .map(|&name| BackendInfo {
-                name,
-                version: backend_version(name),
+            .map(|&name| {
+                Ok(BackendInfo {
+                    name,
+                    version: backend_version(name)?,
+                })
             })
-            .collect(),
+            .collect::<Result<_>>()?,
         backends_disabled: backends_disabled(),
         build: BUILD_FLAGS.iter().copied().collect(),
         ingest_decode: tessera_ingest::decoder::ALL
@@ -128,7 +130,7 @@ fn collect() -> Info {
                 // Both or neither: a digest whose pre-image we cannot print would be exactly the
                 // unfalsifiable label §6a rejected. Neither is the honest record for an in-tree lane,
                 // which is reported with `in_tree` instead of being dropped.
-                match (d.feature_preimage(), d.feature_digest()) {
+                Ok(match (d.feature_preimage()?, d.feature_digest()?) {
                     (Some(p), Some(dg)) => (
                         d.name,
                         DecodeLaneInfo {
@@ -145,10 +147,10 @@ fn collect() -> Info {
                             in_tree: true,
                         },
                     ),
-                }
+                })
             })
-            .collect(),
-    }
+            .collect::<Result<_>>()?,
+    })
 }
 
 /// Render `name version` / `name` for the human `backends:` line.
@@ -161,7 +163,7 @@ fn render(b: &BackendInfo) -> String {
 
 /// `tessera info [--json]` — the version, the resolved backend set, and the build-mode flags.
 pub fn info(json: bool, out: &mut dyn Write) -> Result<()> {
-    let i = collect();
+    let i = collect()?;
 
     if json {
         let text = serde_json::to_string_pretty(&i)
@@ -324,7 +326,9 @@ mod tests {
 
         let preimage = lanes["arrow-rs/parquet"]["features"].as_str().unwrap();
         let digest = lanes["arrow-rs/parquet"]["digest"].as_str().unwrap();
-        let sealed = tessera_ingest::decoder::Decoder::PARQUET.to_value();
+        let sealed = tessera_ingest::decoder::Decoder::PARQUET
+            .to_value()
+            .unwrap();
         assert_eq!(sealed["features"].as_str().unwrap(), digest);
         // The pre-image names the DECODER PINS and nothing else. An earlier derivation also named this
         // build's feature selection and this crate's version; both were removed because both made
@@ -380,7 +384,9 @@ mod tests {
             assert!(hdf["version"].is_string());
         } else {
             assert!(backends_disabled().contains(&"hdf-compound"));
-            assert!(tessera_ingest::backends::backend_version("hdf-compound").is_none());
+            assert!(tessera_ingest::backends::backend_version("hdf-compound")
+                .unwrap()
+                .is_none());
         }
         assert!(by_name("raw").unwrap().get("version").is_none());
     }
