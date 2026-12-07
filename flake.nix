@@ -421,6 +421,8 @@
               fi
               # SQL unification is guarded by the corpus content_hash/manifest comparison above.
               # Feature-independent, lockfile-derived pre-images re-check lockfile drift here.
+              cargo run -q --example gen_decoder_preimages ${features} > "$TMPDIR/preimages.txt"
+              cmp "$TMPDIR/preimages.txt" crates/tessera-ingest/tests/fixtures/decoder-preimages.txt
               cargo test --test decode_path_gate ${features} \
                 existing_lane_preimages_and_decoder_digests_match_goldens -- --exact
               echo "[gate A/${tag}] agrees with the committed corpus" >&2

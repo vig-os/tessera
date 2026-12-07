@@ -106,25 +106,28 @@ macro_rules! lane {
 /// Deliberately a Rust const with shared exclusion reasons, rather than Cargo metadata: classification
 /// stays in the compiled `linked` library unit without adding a metadata parser/schema in this slice.
 /// Declared-root/package resolution is #1064 (step 0b); the helper only constructs typed selector slices.
+// #1164: DataFusion 55 no longer supplies Arrow 58 timezone, IPC compression or schema JSON
+// edges. The shipped reader takes raw timestamp ticks and FlatBuffer metadata, and its IPC
+// compression features are disabled. Removed packages are no longer lane candidates; Parquet's
+// own enabled compression codecs remain executed. This is a recorded decoder-identity event.
 pub const LANES: &[LaneClassification] = &[
     lane!("arrow";
         executed: ["arrow-array" "arrow-buffer" "arrow-data" "arrow-ipc" "arrow-schema" "arrow-select"
-            "bytemuck" "chrono" "chrono-tz" "flatbuffers" "half" "libm" "lz4_flex" "memchr" "num-bigint"
-            "num-complex" "num-integer" "num-traits" "phf" "phf_shared" "twox-hash" "zstd" "zstd-safe"
-            "zstd-sys"];
+            "bytemuck" "chrono" "flatbuffers" "half" "libm" "memchr" "num-bigint"
+            "num-complex" "num-integer" "num-traits"];
         excluded: ["ahash" "allocator-api2" "android_system_properties" "autocfg" "bitflags" "bumpalo"
             "bytemuck_derive" "bytes" "cc" "cfg-if" "const-random" "const-random-macro"
             "core-foundation-sys" "crunchy" "equivalent" "find-msvc-tools" "foldhash" "futures-channel"
             "futures-core" "futures-io" "futures-macro" "futures-sink" "futures-task" "futures-util"
-            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku" "indexmap" "itoa"
+            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku"
             "jobserver" "js-sys" "libc" "log" "once_cell" "parking_lot_core" "pin-project-lite"
-            "pkg-config" "ppv-lite86" "proc-macro2" "quote" "r-efi" "rand" "rand_chacha" "rand_core"
+            "proc-macro2" "quote" "r-efi"
             "redox_syscall" "rustc_version" "rustversion" "semver" "serde" "serde_core" "serde_derive"
-            "serde_json" "shlex" "siphasher" "slab" "smallvec" "syn" "tiny-keccak" "unicode-ident"
+            "shlex" "slab" "smallvec" "syn" "tiny-keccak" "unicode-ident"
             "version_check" "wasi" "wasip2" "wasm-bindgen" "wasm-bindgen-macro"
             "wasm-bindgen-macro-support" "wasm-bindgen-shared" "windows-core" "windows-implement"
             "windows-interface" "windows-link" "windows-result" "windows-strings" "wit-bindgen"
-            "zerocopy" "zerocopy-derive" "zmij"]),
+            "zerocopy" "zerocopy-derive"]),
     lane!("csv";
         executed: ["csv" "csv-core" "memchr"];
         excluded: ["itoa" "proc-macro2" "quote" "ryu" "serde_core" "serde_derive" "syn" "unicode-ident"]),
@@ -135,23 +138,23 @@ pub const LANES: &[LaneClassification] = &[
     lane!("parquet";
         executed: ["adler2" "alloc-no-stdlib" "alloc-stdlib" "arrow-array" "arrow-buffer" "arrow-data"
             "arrow-ipc" "arrow-schema" "arrow-select" "base64" "brotli" "brotli-decompressor" "bytemuck"
-            "byteorder" "chrono" "chrono-tz" "crc32fast" "flatbuffers" "flate2" "half"
+            "byteorder" "chrono" "crc32fast" "flatbuffers" "flate2" "half"
             "integer-encoding" "libm" "lz4_flex" "memchr" "miniz_oxide" "num-bigint" "num-complex"
-            "num-integer" "num-traits" "ordered-float" "parquet" "phf" "phf_shared" "simd-adler32"
+            "num-integer" "num-traits" "ordered-float" "parquet" "simd-adler32"
             "snap" "thrift" "twox-hash" "zlib-rs" "zstd" "zstd-safe" "zstd-sys"];
         excluded: ["ahash" "allocator-api2" "android_system_properties" "autocfg" "bitflags" "bumpalo"
             "bytemuck_derive" "bytes" "cc" "cfg-if" "const-random" "const-random-macro"
             "core-foundation-sys" "crunchy" "equivalent" "find-msvc-tools" "foldhash" "futures-channel"
             "futures-core" "futures-io" "futures-macro" "futures-sink" "futures-task" "futures-util"
-            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku" "indexmap" "itoa"
+            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku"
             "jobserver" "js-sys" "libc" "log" "once_cell" "parking_lot_core" "paste" "pin-project-lite"
             "pkg-config" "ppv-lite86" "proc-macro2" "quote" "r-efi" "rand" "rand_chacha" "rand_core"
             "redox_syscall" "rustc_version" "rustversion" "semver" "seq-macro" "serde" "serde_core"
-            "serde_derive" "serde_json" "shlex" "siphasher" "slab" "smallvec" "syn" "tiny-keccak"
+            "serde_derive" "shlex" "slab" "smallvec" "syn" "tiny-keccak"
             "unicode-ident" "uuid" "version_check" "wasi" "wasip2" "wasm-bindgen" "wasm-bindgen-macro"
             "wasm-bindgen-macro-support" "wasm-bindgen-shared" "windows-core" "windows-implement"
             "windows-interface" "windows-link" "windows-result" "windows-strings" "wit-bindgen"
-            "zerocopy" "zerocopy-derive" "zmij"]),
+            "zerocopy" "zerocopy-derive"]),
 ];
 
 // Shared reviewed reasons are used only for explicitly listed lane-local exclusions.
@@ -284,7 +287,6 @@ const EXCLUSION_REASONS: &[(&str, &str)] = &[
         "ppv-lite86",
         "rand_chacha's SIMD backend, reached only via rand above",
     ),
-    ("siphasher", "phf lookup hashing, not value decoding"),
     ("tiny-keccak", "const-random seeding"),
     ("futures-channel", "async plumbing"),
     ("futures-core", "async plumbing"),
@@ -294,7 +296,6 @@ const EXCLUSION_REASONS: &[(&str, &str)] = &[
     ("futures-util", "async plumbing"),
     ("itoa", "integer formatting, write path only"),
     ("ryu", "float formatting, write path only"),
-    ("zmij", "float formatting, write path only"),
     ("log", "diagnostics"),
     (
         "serde",
@@ -304,10 +305,6 @@ const EXCLUSION_REASONS: &[(&str, &str)] = &[
         "serde_core",
         "serde's core traits; reaches the csv lane via `csv` and the arrow lanes via `chrono`, neither \
          for values",
-    ),
-    (
-        "serde_json",
-        "arrow's optional JSON schema form; both lanes read schema from Thrift/FlatBuffers",
     ),
 ];
 

@@ -231,7 +231,18 @@ SQL-on ingest now matches the shipped SQL-off feature set: neither feature is en
 Arrow 59 gains `chrono-tz` with SQL; its canonical extension types were already enabled by Vortex.
 Ingest reads raw timestamp ticks and extension metadata rather than invoking those optional APIs.
 Gate B records the graph change; `ingest-gate-a-sql` compares regenerated corpus bytes and decoder
-pre-images/digests with the existing shipped goldens, guarding values and identity across SQL unification.
+pre-images/digests with the goldens, guarding values and identity across SQL unification.
+
+The #1164 migration records a decoder-identity event for Arrow IPC and Parquet: their old lock closures
+claimed `chrono-tz` and its `phf` implementation despite the shipped reader never compiling them.
+Those selectors leave both lanes. Arrow IPC also loses `lz4_flex`, `twox-hash`, `zstd`, `zstd-safe`
+and `zstd-sys`: its shipped `arrow-ipc` enables neither compression feature; disabled readers return
+an explicit feature-required error (`arrow-ipc 58.4.2`, `src/compression.rs:269,312`). Parquet keeps
+its own enabled codecs. The schema JSON closure was already excluded: ingest reads FlatBuffers and
+raw extension metadata, not canonical extension JSON (`arrow-schema 58.4.2`, `Cargo.toml:42`;
+`tessera-ingest/src/arrow_table.rs:445`). Obsolete excluded selectors leave each lane as well.
+No new executed crate is introduced. The two pre-images and seven conformance manifest seals change;
+all decoded content, product IDs, other lane goldens and twenty tracked `.tsra` products stay unchanged.
 
 ### The version policy
 

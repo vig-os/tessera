@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Upgrade optional CLI SQL queries to DataFusion 55, sharing Arrow 59 with Vortex at the query boundary.
   Ingest retains Arrow 58.4.2; SQL builds verify the shipped corpus and decoder identity goldens (#1164).
+- Decoder identity changes seven manifest_hash records; see the tessera-ingest CHANGELOG (#1164).
 
 - **Breaking:** repository layout 3 requires a durable stable `gc.lock`. Export with the old build, then import
   into a new repository; no in-place migration is provided.
