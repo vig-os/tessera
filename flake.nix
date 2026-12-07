@@ -419,6 +419,10 @@
                 echo "    cargo run -p tessera-ingest --example gen_ingest_corpus > corpus/ingest-corpus.json" >&2
                 exit 1
               fi
+              # SQL unification is guarded by the corpus content_hash/manifest comparison above.
+              # Feature-independent, lockfile-derived pre-images re-check lockfile drift here.
+              cargo test --test decode_path_gate ${features} \
+                existing_lane_preimages_and_decoder_digests_match_goldens -- --exact
               echo "[gate A/${tag}] agrees with the committed corpus" >&2
             '';
           }));
@@ -1578,9 +1582,8 @@
             pname = "tessera-sql";
             # `sql::tests::*` runs the DataFusion SessionContext path end-to-end (register table,
             # execute query, collect batches). The positional `sql` filter matches every test
-            # name in the `sql` module — DataFusion 54 pins arrow-58, so cargo unifies with the
-            # arrow-58 the workspace's ingest decoders pin; a version mismatch on that boundary
-            # would fail to compile, not to test.
+            # name in the `sql` module. DataFusion 55 and Vortex share Arrow 59; the ingest
+            # decoders retain Arrow 58 without passing its batches across the query boundary.
             cargoExtraArgs = "-p tessera-cli --features sql sql::";
             cargoNextestExtraArgs = nextestFailOnNoTests;
           })));

@@ -54,11 +54,9 @@ arrow-array.workspace = true
 arrow-schema.workspace = true
 
 # `sql` feature (#251): `tessera sql <FILE> "<QUERY>"` runs DataFusion in-process over a table
-# block's Arrow projection. DataFusion 54 pins `arrow ^58` — the SAME major as the workspace's
-# `=`-pinned ingest decoders (arrow-array 58.4.2), so the arrow values this crate builds and hands to
-# DataFusion are one type. Two arrow majors on one boundary would fail to compile (`RecordBatch` has
-# the same name but incompatible reprs). Vortex 0.93 brings its own arrow 59, which never crosses
-# that boundary. Both deps are `optional`, so a default `cargo build -p tessera-cli` does NOT pull them.
+# block's Arrow projection. DataFusion 55 and Vortex 0.93 share Arrow 59 at the query boundary
+# (ADR-0062 §2). The workspace's pinned Arrow 58 dependencies above belong to ingest and benchmark
+# fixtures; no Arrow 58 value enters the SQL adapter. Both query dependencies remain optional.
 datafusion = { version = "55", default-features = false, features = ["sql", "recursive_protection"], optional = true }
 # DataFusion needs an async runtime to drive `SessionContext::sql().collect()`; we spin a fresh
 # `current_thread` runtime per invocation (the spike phase — no long-lived executor). `rt` covers
@@ -66,8 +64,8 @@ datafusion = { version = "55", default-features = false, features = ["sql", "rec
 # never in the write/read spine (ADR-0034 §4 — one legitimate tokio use per surface).
 tokio = { version = "1", features = ["rt", "macros"], optional = true }
 # Arrow's array + record-batch types are the bridge: `ColumnData` → Arrow arrays → DataFusion
-# `MemTable`. `csv` gives us `arrow-csv`'s writer for `--format csv|tsv`. `58` matches DataFusion
-# 54's arrow dep so cargo picks a single arrow tree.
+# `MemTable`. `csv` gives us `arrow-csv`'s writer for `--format csv|tsv`. `59` matches DataFusion
+# 55 and Vortex at the query boundary.
 arrow = { version = "59", default-features = false, features = ["csv"], optional = true }
 
 [features]
@@ -88,7 +86,7 @@ sql = ["dep:datafusion", "dep:tokio", "dep:arrow"]
 #
 # Note the name collision that is NOT one: this crate also has an optional `arrow` *dependency* for
 # the `sql` surface. `tessera-cli/arrow` below is a feature that forwards to the ingest lane; they
-# resolve to the same single arrow 58 tree, which is why two arrow majors can never co-exist here.
+# select separate trees: the ingest feature uses Arrow 58; the SQL dependency uses Arrow 59.
 arrow = ["tessera-ingest/arrow"]
 parquet = ["tessera-ingest/parquet"]
 csv = ["tessera-ingest/csv"]
