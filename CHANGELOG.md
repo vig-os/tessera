@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Linux query memory admission defaults, typed probe/refusal errors and plan metrics (ADR-0071 S1a, #1133).
 - Metadata-only scan planning with validated window budgets and capped, ordered partitions (#1165).
 - Optional `pyramid` schema key and `PyramidContract` / `SampleModel` exports declare planar pyramid,
   sample, source-edge structure and recipe constraints; refusals return `Error::PyramidContract` (#1068).

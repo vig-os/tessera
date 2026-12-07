@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{num::NonZeroU64, ops::Range};
 
 use tessera_core::{Error, Result};
 
@@ -41,11 +41,17 @@ impl ScanUnit {
 #[derive(Debug)]
 pub struct ScanPlan {
     options: ScanOptions,
+    memory: super::memory::MemoryGrant,
     units: Vec<ScanUnit>,
     partitions: Vec<Range<usize>>,
 }
 
 impl ScanPlan {
+    /// Admission-time native limits and effective managed grant (not RSS measurements).
+    pub fn memory_metrics(&self) -> &super::MemoryMetrics {
+        &self.memory.metrics
+    }
+
     /// Validated options captured when this plan was built.
     pub fn options(&self) -> &ScanOptions {
         &self.options
@@ -66,7 +72,9 @@ impl ScanPlan {
 }
 
 impl LogicalTableView {
-    /// Plan windows and capped partitions using manifest row counts alone.
+    /// Admit a managed grant, then plan windows using manifest row counts alone.
+    /// Native probe failures and memory pressure are typed refusals; macOS native probes
+    /// require S1b (#1133). The process-default executor shares four live-plan slots.
     ///
     /// A window must be a multiple of 65,536 rows; otherwise returns
     /// [`Error::ScanOptions`]. No reader is required, so this cannot read payloads
@@ -79,6 +87,10 @@ impl LogicalTableView {
                 reason: "must be a multiple of 65,536",
             });
         }
+        let mut options = options.clone();
+        let budget = &mut options.budget;
+        let memory = budget.memory.admit(budget.memory_bytes.map(|n| n.get()))?;
+        budget.memory_bytes = NonZeroU64::new(memory.metrics.statement_grant_bytes);
         let mut units = Vec::new();
         for (block, rows) in self.blocks_with_rows() {
             let mut start = 0;
@@ -101,7 +113,8 @@ impl LogicalTableView {
             start += len;
         }
         Ok(ScanPlan {
-            options: options.clone(),
+            options,
+            memory,
             units,
             partitions,
         })

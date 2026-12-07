@@ -439,9 +439,7 @@ mod tests {
         let mut reader = Reader::from_reader(counted).unwrap();
         let before = counter.load(Ordering::Relaxed);
         let view = reader.logical_table("events").unwrap();
-        let plan = view
-            .plan_scan(&crate::scan::ScanOptions::default())
-            .unwrap();
+        let plan = view.plan_scan(&crate::scan::test_options()).unwrap();
         assert_eq!(plan.units().len(), 2);
         assert_eq!(counter.load(Ordering::Relaxed), before);
     }
@@ -990,7 +988,10 @@ mod scan_tests {
     #[test]
     fn scan_planning_needs_only_manifest_metadata() {
         // No reader or encoded payload exists: decoding or payload I/O is impossible.
-        let plan = view(&[65537]).plan_scan(&ScanOptions::default()).unwrap();
+        let plan = view(&[65537])
+            .plan_scan(&crate::scan::test_options())
+            .unwrap();
+        assert!(format!("{plan:?}").contains("managed_pool_bytes"));
         assert_eq!(plan.units().len(), 2);
         assert_eq!(plan.units()[1].rows, 65536..65537);
     }
@@ -1015,7 +1016,7 @@ mod scan_tests {
 
     #[test]
     fn scan_window_multiples_keep_order_and_block_boundaries() {
-        let mut opts = ScanOptions::default();
+        let mut opts = crate::scan::test_options();
         opts.budget.rows_per_window = NonZeroUsize::new(131072).unwrap();
         let plan = view(&[196609, 0, 2]).plan_scan(&opts).unwrap();
         let units = plan.units();
@@ -1040,6 +1041,7 @@ mod scan_tests {
             let opts = ScanOptions {
                 target_partitions: NonZeroUsize::new(target).unwrap(),
                 budget: ScanBudget {
+                    memory: crate::scan::test_options().budget.memory,
                     max_partitions: NonZeroUsize::new(cap).unwrap(),
                     ..Default::default()
                 },
@@ -1059,7 +1061,7 @@ mod scan_tests {
     #[test]
     fn scan_empty_input_has_no_units_or_partitions() {
         for rows in [vec![], vec![0]] {
-            let plan = view(&rows).plan_scan(&ScanOptions::default()).unwrap();
+            let plan = view(&rows).plan_scan(&crate::scan::test_options()).unwrap();
             assert!(plan.units().is_empty());
             assert!(plan.partitions().is_empty());
         }
