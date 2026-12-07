@@ -888,20 +888,43 @@ fn enable_table_edition(s: &VortexSession) {
         .expect("TABLE_EDITION is one of vortex's first-party editions");
 }
 
+/// Owns one independent Vortex read runtime, its worker pool and registered session.
+///
+/// A scan producer can create this locally with its budget's worker count; construction
+/// never consults the host thread budget or the ambient read pool. The caller
+/// drives I/O through `runtime.block_on`. This does not enable the legacy materialisation
+/// fan-out: the scanner must enforce its own row windows and concurrency separately.
+/// Sessions are built fresh, never cloned from a template bound to another runtime.
+/// Field order keeps the session and worker pool alive no longer than their runtime.
+/// Existing reads retain their per-thread lifetime through [`READ_RT`].
+pub(crate) struct ReadSession {
+    pub(crate) session: VortexSession,
+    _workers: CurrentThreadWorkerPool,
+    pub(crate) runtime: CurrentThreadRuntime,
+}
+
+impl ReadSession {
+    /// Create exactly the caller-selected number of background decode workers.
+    /// The thread driving `block_on` is additional to these workers (ADR-0062 §3).
+    pub(crate) fn new(workers: std::num::NonZeroUsize) -> Self {
+        let runtime = CurrentThreadRuntime::new();
+        let pool = runtime.new_pool();
+        pool.set_workers(workers.get());
+        let session = new_session(&runtime);
+        Self {
+            session,
+            _workers: pool,
+            runtime,
+        }
+    }
+}
+
 thread_local! {
-    /// Per-thread **pooled** read runtime: a `CurrentThreadWorkerPool` sized to
-    /// the thread budget drives the scan's segment I/O + decode across all
-    /// cores in the background while `block_on` awaits results. The bare
-    /// `CurrentThreadRuntime` [`runtime_session`] uses is single-threaded — which
-    /// is the actual read-throughput bottleneck, NOT the columnar decode. The
-    /// pool + workers are spawned once per thread and kept alive here.
-    static READ_RT: (CurrentThreadRuntime, CurrentThreadWorkerPool, VortexSession) = {
-        let rt = CurrentThreadRuntime::new();
-        let pool = rt.new_pool();
-        pool.set_workers(tessera_core::threads::budget().saturating_sub(1).max(1));
-        let s = new_session(&rt);
-        (rt, pool, s)
-    };
+    /// Legacy per-thread read owner; preserve its host-budgeted default.
+    static READ_RT: ReadSession = ReadSession::new(
+        tessera_core::threads::budget().saturating_sub(1)
+            .try_into().unwrap_or(std::num::NonZeroUsize::MIN)
+    );
 }
 
 /// A fresh Vortex runtime + session with the default encodings registered. The session needs a
@@ -917,7 +940,7 @@ fn runtime_session() -> (CurrentThreadRuntime, VortexSession) {
 
 /// Run `f` with the per-thread pooled read runtime+session (see [`READ_RT`]).
 fn with_read_session<R>(f: impl FnOnce(&CurrentThreadRuntime, &VortexSession) -> R) -> R {
-    READ_RT.with(|(rt, _pool, s)| f(rt, s))
+    READ_RT.with(|owner| f(&owner.runtime, &owner.session))
 }
 
 /// Validate a streamed column against its table's declared contract before staging untyped bytes.
@@ -3479,6 +3502,103 @@ CascadingCompressor {
         );
     }
 
+    fn local_session_decode(
+        runtime: &CurrentThreadRuntime,
+        session: &VortexSession,
+        spec: &TableSpec,
+        blob: &[u8],
+    ) -> TableData {
+        let mut cols: Vec<_> = spec
+            .columns
+            .iter()
+            .map(|c| empty_column_for(c, spec.rows as usize).unwrap())
+            .collect();
+        let chunks = runtime.block_on(scan_chunks(session, blob, None)).unwrap();
+        // Serial materialisation keeps this proof independent of the legacy fan-out.
+        materialise_with(session, &chunks, &mut cols, 1).unwrap();
+        spec.columns
+            .iter()
+            .map(|c| c.name.clone())
+            .zip(cols)
+            .collect()
+    }
+
+    #[test]
+    fn local_session_decode_matches_legacy() {
+        let rows = ROWS_PER_GROUP + 17;
+        let (mut spec, mut data) = all_dtype_table(rows);
+        spec.columns.extend([col("flag", "b1"), col("text", "str")]);
+        data.extend([
+            (
+                "flag".into(),
+                ColumnData::Bool((0..rows).map(|r| r % 2 == 0).collect()),
+            ),
+            (
+                "text".into(),
+                ColumnData::Utf8((0..rows).map(|r| format!("row {r}")).collect()),
+            ),
+        ]);
+        let nullable = under_null_fixture::spec(rows);
+        let (_, dirty) = under_null_fixture::tables(rows);
+        for (spec, data) in [(spec, data), (nullable, dirty)] {
+            let blob = encode(&spec, &data).unwrap();
+            // Preserve the pre-refactor setup as an independent decode oracle.
+            let rt = CurrentThreadRuntime::new();
+            let pool = rt.new_pool();
+            pool.set_workers(tessera_core::threads::budget().saturating_sub(1).max(1));
+            let session = new_session(&rt);
+            let legacy = local_session_decode(&rt, &session, &spec, &blob);
+            let owner = ReadSession::new(std::num::NonZeroUsize::new(1).unwrap());
+            let local = local_session_decode(&owner.runtime, &owner.session, &spec, &blob);
+            for ((name, column), (old_name, old_column)) in local.iter().zip(&legacy) {
+                assert_eq!(name, old_name);
+                assert_eq!(column.to_le_bytes(), old_column.to_le_bytes());
+            }
+            assert_eq!(
+                encode(&spec, &local).unwrap(),
+                encode(&spec, &legacy).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn local_session_short_lived_runtime_isolation() {
+        let (spec, data) = all_dtype_table(32);
+        let blob = encode(&spec, &data).unwrap();
+        let survivor = ReadSession::new(std::num::NonZeroUsize::new(1).unwrap());
+        assert_eq!(
+            local_session_decode(&survivor.runtime, &survivor.session, &spec, &blob),
+            data
+        );
+        {
+            let temporary = ReadSession::new(std::num::NonZeroUsize::new(2).unwrap());
+            assert_eq!(
+                local_session_decode(&temporary.runtime, &temporary.session, &spec, &blob),
+                data
+            );
+        }
+        assert_eq!(
+            local_session_decode(&survivor.runtime, &survivor.session, &spec, &blob),
+            data
+        );
+        assert_eq!(decode(&spec, &blob).unwrap(), data);
+    }
+
+    #[test]
+    fn local_session_workers_are_caller_selected() {
+        READ_RT.with(|legacy| {
+            let before = legacy._workers.worker_count();
+            let one = ReadSession::new(std::num::NonZeroUsize::new(1).unwrap());
+            let two = ReadSession::new(std::num::NonZeroUsize::new(2).unwrap());
+            assert_eq!(one._workers.worker_count(), 1);
+            assert_eq!(two._workers.worker_count(), 2);
+            assert_eq!(legacy._workers.worker_count(), before);
+            drop(two);
+            assert_eq!(one._workers.worker_count(), 1);
+            assert_eq!(legacy._workers.worker_count(), before);
+        });
+    }
+
     /// A short-lived runtime must not poison the long-lived pooled read session.
     ///
     /// `encode`/`encode_streaming` each build their own `CurrentThreadRuntime` and drop
@@ -3974,8 +4094,12 @@ CascadingCompressor {
             crate::config::WriteConfig::balanced(1e12, 1.0).worker_count(),
             budget
         );
-        READ_RT
-            .with(|(_, pool, _)| assert_eq!(pool.worker_count(), budget.saturating_sub(1).max(1)));
+        READ_RT.with(|owner| {
+            assert_eq!(
+                owner._workers.worker_count(),
+                budget.saturating_sub(1).max(1)
+            )
+        });
     }
 
     #[test]

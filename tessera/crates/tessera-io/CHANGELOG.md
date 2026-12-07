@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Factor Vortex read session ownership for scan-local runtimes with caller-selected workers; existing
+  reads keep their worker defaults, encodings, editions and decoded bytes.
+
 - **Breaking:** repository layout 3 requires a stable GC lock. Earlier layouts are refused; export with the old
   build, then import into a new repository. No in-place migration is provided.
 
