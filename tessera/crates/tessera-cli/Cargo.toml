@@ -59,7 +59,7 @@ arrow-schema.workspace = true
 # DataFusion are one type. Two arrow majors on one boundary would fail to compile (`RecordBatch` has
 # the same name but incompatible reprs). Vortex 0.93 brings its own arrow 59, which never crosses
 # that boundary. Both deps are `optional`, so a default `cargo build -p tessera-cli` does NOT pull them.
-datafusion = { version = "54", default-features = false, features = ["sql", "recursive_protection"], optional = true }
+datafusion = { version = "55", default-features = false, features = ["sql", "recursive_protection"], optional = true }
 # DataFusion needs an async runtime to drive `SessionContext::sql().collect()`; we spin a fresh
 # `current_thread` runtime per invocation (the spike phase — no long-lived executor). `rt` covers
 # the scheduler; `macros` is only for local tests that use `#[tokio::test]`. Runtime knob only,
@@ -68,7 +68,7 @@ tokio = { version = "1", features = ["rt", "macros"], optional = true }
 # Arrow's array + record-batch types are the bridge: `ColumnData` → Arrow arrays → DataFusion
 # `MemTable`. `csv` gives us `arrow-csv`'s writer for `--format csv|tsv`. `58` matches DataFusion
 # 54's arrow dep so cargo picks a single arrow tree.
-arrow = { version = "58", default-features = false, features = ["csv"], optional = true }
+arrow = { version = "59", default-features = false, features = ["csv"], optional = true }
 
 [features]
 # `cloud` (#225): lets `tessera inspect`/`tessera verify` accept an `s3://` or `http(s)://` URL
