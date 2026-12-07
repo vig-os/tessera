@@ -6,6 +6,7 @@ Accepted / Superseded.
 
 | ADR | Decision (register id) | Status |
 |---|---|---|
+| [0072](0072-commit-log-journal.md) | Commit-log encoding for small keyed commits (#905) | Proposed |
 | [0071](0071-query-memory-and-verified-spill.md) | Query defaults and verified spill (#944) | Accepted |
 | [0070](0070-global-atomic-query-cuts.md) | Global atomic query cuts (#944) | Accepted |
 | [0069](0069-keyed-collection-provider.md) | Keyed collection provider (#944) | Accepted |
