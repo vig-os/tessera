@@ -19,9 +19,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tessera_ingest::decode_path::{
-    classification, closure, lane_preimage, lane_roots, parse_lock, Classification, Pkg, LANES,
-    PREIMAGE_VERSION,
+    classification, classified, declared_lane_roots, lane_preimage, lane_roots, parse_lock,
+    resolved_closure, Classification, LaneClassification, Pkg, LANES, PREIMAGE_VERSION,
 };
+
+fn fixture_preimage(lock: &str, executed: &'static [&'static str]) -> String {
+    let pkgs = parse_lock(lock);
+    let declaration = LaneClassification {
+        lane: "fixture",
+        executed,
+        excluded: &[],
+    };
+    lane_preimage(&pkgs, &[("input".into(), &pkgs[0])], &declaration).unwrap()
+}
 
 fn workspace_files() -> (String, String) {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -37,13 +47,39 @@ fn workspace_files() -> (String, String) {
     (cargo_toml, lock)
 }
 
-/// Every package on every lane's decode path, keyed by `(name, version)`.
-fn all_candidates(cargo_toml: &str, lock: &str) -> Vec<(String, Pkg)> {
+struct GateResolution {
+    candidates: Vec<(String, Pkg, Option<Classification>)>,
+    preimages: BTreeMap<String, String>,
+}
+
+fn resolution(member: &str, lock: &str) -> GateResolution {
     let pkgs = parse_lock(lock);
-    let mut out = Vec::new();
-    for (lane, roots) in lane_roots(cargo_toml) {
-        for p in closure(&pkgs, &roots) {
-            out.push((lane.clone(), p.clone()));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = std::fs::read_to_string(dir.join("../../Cargo.toml")).unwrap();
+    let lanes = declared_lane_roots(
+        member,
+        &workspace,
+        &dir.join("Cargo.toml"),
+        &dir.join("../../Cargo.toml"),
+        &pkgs,
+    )
+    .unwrap();
+    let mut out = GateResolution {
+        candidates: Vec::new(),
+        preimages: BTreeMap::new(),
+    };
+    for (lane, roots) in lanes {
+        let declaration = LANES.iter().find(|d| d.lane == lane).unwrap();
+        let decisions = classified(&pkgs, &roots, declaration).unwrap();
+        out.preimages.insert(
+            lane.clone(),
+            lane_preimage(&pkgs, &roots, declaration).unwrap(),
+        );
+        for p in
+            resolved_closure(&pkgs, &roots.iter().map(|(_, p)| *p).collect::<Vec<_>>()).unwrap()
+        {
+            let decision = decisions.iter().find(|(pkg, _)| *pkg == p).map(|(_, d)| *d);
+            out.candidates.push((lane.clone(), p.clone(), decision));
         }
     }
     out
@@ -56,12 +92,12 @@ fn all_candidates(cargo_toml: &str, lock: &str) -> Vec<(String, Pkg)> {
 #[test]
 fn every_decode_path_candidate_is_classified() {
     let (cargo_toml, lock) = workspace_files();
-    let candidates = all_candidates(&cargo_toml, &lock);
+    let candidates = resolution(&cargo_toml, &lock).candidates;
     assert!(!candidates.is_empty(), "no candidates derived");
 
     let mut unclassified: BTreeSet<String> = BTreeSet::new();
-    for (lane, p) in &candidates {
-        if classification(lane, &p.name).is_none() {
+    for (lane, p, decision) in &candidates {
+        if decision.is_none() {
             unclassified.insert(format!("  lane {lane}: {} {}", p.name, p.version));
         }
     }
@@ -78,36 +114,36 @@ fn every_decode_path_candidate_is_classified() {
 #[test]
 fn lane_declarations_are_reachable_unique_and_have_exclusion_reasons() {
     let (cargo_toml, lock) = workspace_files();
-    let candidates = all_candidates(&cargo_toml, &lock);
+    let candidates = resolution(&cargo_toml, &lock).candidates;
     assert_eq!(
         LANES.len(),
-        lane_roots(&cargo_toml).len(),
+        resolution(&cargo_toml, &lock).preimages.len(),
         "lane classification declaration count differs from Cargo capability lane count"
     );
     for declaration in LANES {
-        let reachable: BTreeSet<&str> = candidates
+        let reachable: BTreeSet<&Pkg> = candidates
             .iter()
-            .filter(|(lane, _)| lane == declaration.lane)
-            .map(|(_, p)| p.name.as_str())
+            .filter(|(lane, _, _)| lane == declaration.lane)
+            .map(|(_, p, _)| p)
             .collect();
         let mut seen = BTreeSet::new();
-        for &name in declaration
-            .executed
+        for (_, candidate, decision) in candidates
             .iter()
-            .chain(declaration.excluded.iter())
+            .filter(|(lane, _, _)| lane == declaration.lane)
         {
+            let name = &candidate.name;
             assert!(
-                reachable.contains(name),
+                reachable.contains(candidate),
                 "{}: stale {name}",
                 declaration.lane
             );
             assert!(
-                seen.insert(name),
+                seen.insert(candidate),
                 "{}: conflicting {name}",
                 declaration.lane
             );
             assert!(
-                classification(declaration.lane, name).is_some_and(|decision| match decision {
+                decision.is_some_and(|decision| match decision {
                     Classification::Executed => true,
                     Classification::Excluded(reason) => !reason.is_empty(),
                 }),
@@ -127,12 +163,11 @@ fn lane_declarations_are_reachable_unique_and_have_exclusion_reasons() {
 #[test]
 fn a_crate_at_two_versions_contributes_two_pins() {
     let (cargo_toml, lock) = workspace_files();
-    let pkgs = parse_lock(&lock);
-    for (lane, roots) in lane_roots(&cargo_toml) {
-        let preimage = lane_preimage(&lock, &lane, &roots).expect("a lane pre-image");
+    let data = resolution(&cargo_toml, &lock);
+    for (lane, preimage) in data.preimages {
         let mut versions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for p in closure(&pkgs, &roots) {
-            if classification(&lane, &p.name) == Some(Classification::Executed) {
+        for (_, p, decision) in data.candidates.iter().filter(|(l, _, _)| l == &lane) {
+            if *decision == Some(Classification::Executed) {
                 versions
                     .entry(p.name.clone())
                     .or_default()
@@ -171,7 +206,7 @@ name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 "#;
-    let p = lane_preimage(TWO, "parquet", &["csv".to_string()]).expect("pre-image");
+    let p = fixture_preimage(TWO, &["csv", "base64"]);
     assert!(p.contains("base64=0.21.7"), "{p}");
     assert!(p.contains("base64=0.22.1"), "both versions are pinned: {p}");
 }
@@ -184,12 +219,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 #[test]
 fn no_in_digest_package_is_a_path_dependency() {
     let (cargo_toml, lock) = workspace_files();
-    let offenders: Vec<String> = all_candidates(&cargo_toml, &lock)
+    let offenders: Vec<String> = resolution(&cargo_toml, &lock)
+        .candidates
         .into_iter()
-        .filter(|(lane, p)| {
-            classification(lane, &p.name) == Some(Classification::Executed) && p.source.is_none()
+        .filter(|(_, p, decision)| {
+            *decision == Some(Classification::Executed) && p.source.is_none()
         })
-        .map(|(lane, p)| format!("  lane {lane}: {} {}", p.name, p.version))
+        .map(|(lane, p, _)| format!("  lane {lane}: {} {}", p.name, p.version))
         .collect();
     assert!(
         offenders.is_empty(),
@@ -251,9 +287,7 @@ fn the_lanes_are_derived_from_the_capability_features() {
 fn every_lane_preimage_is_versioned_distinct_and_sorted() {
     let (cargo_toml, lock) = workspace_files();
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    for (lane, roots) in lane_roots(&cargo_toml) {
-        let p = lane_preimage(&lock, &lane, &roots)
-            .unwrap_or_else(|| panic!("lane {lane} has no pre-image"));
+    for (lane, p) in resolution(&cargo_toml, &lock).preimages {
         let body = p
             .strip_prefix(&format!("{PREIMAGE_VERSION};pins="))
             .unwrap_or_else(|| {
@@ -281,7 +315,7 @@ fn source_distinguishes_a_fork_and_a_private_registry_at_the_same_version() {
     fn one(source: &str) -> String {
         let lock =
             format!("\n[[package]]\nname = \"csv\"\nversion = \"1.4.0\"\nsource = \"{source}\"\n");
-        lane_preimage(&lock, "csv", &["csv".to_string()]).expect("pre-image")
+        fixture_preimage(&lock, &["csv"])
     }
     let crates_io = one("registry+https://github.com/rust-lang/crates.io-index");
     let private = one("registry+https://internal.example/index");
@@ -307,7 +341,7 @@ fn existing_lane_preimages_and_decoder_digests_match_goldens() {
     let goldens = include_str!("fixtures/decoder-preimages.txt");
     let corpus: serde_json::Value =
         serde_json::from_str(include_str!("../../../corpus/ingest-corpus.json")).unwrap();
-    for (lane, roots) in lane_roots(&cargo_toml) {
+    for (lane, actual) in resolution(&cargo_toml, &lock).preimages {
         let expected = goldens
             .lines()
             .find_map(|line| {
@@ -315,7 +349,6 @@ fn existing_lane_preimages_and_decoder_digests_match_goldens() {
                 (name == lane).then_some(preimage)
             })
             .expect("existing lane golden");
-        let actual = lane_preimage(&lock, &lane, &roots).expect("pre-image");
         assert_eq!(actual, expected, "{lane}: pre-image moved");
         let digest = tessera_core::hash::digest(actual.as_bytes());
         let decoder_name = match lane.as_str() {

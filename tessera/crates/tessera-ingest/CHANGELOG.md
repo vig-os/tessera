@@ -11,9 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fallible declared-root, locked-edge, closure and version-free package-selector resolution (#1064, part 1).
   Unresolved or ambiguous packages return typed refusals; parse errors identify caller-supplied manifest paths.
-  Decoder/classification wiring and removal of legacy fallback paths remain #1064 part 2c.
 
 ### Changed
+
+- Compiled decoding/gate share declared-root identity classification; invalid identities refuse (#1064, part 2c).
+  **Rust migration:** `resolve`/`closure` return `Result`; replace `lane_preimage_in` with
+  `lane_preimage(&pkgs, &keyed_roots, &declaration) -> Result<String>`. Existing seal bytes are unchanged.
+  Lock serde_json 1.0.157 to fix RUSTSEC-2026-0649/0650 reported by CI.
 
 - **Breaking (Rust API):** `declared_lane_roots` returns `KeyedRoots` containing `(dependency_key, &Pkg)`
   pairs instead of package references (#1064, part 2b). Migrate root traversal to `map(|(_, pkg)| *pkg)`;
@@ -21,17 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distinguish the owner's locked edges; zero or multiple matches return `DecoderResolution` (`RuleRefusal`).
   Bare package selectors still retain every copy; otherwise a unique dependency key selects its root.
   Key/package-name collisions refuse. No existing pre-images, decoder digests or corpus hashes change.
-  Part 2c will wire compiled decoding and the gate, remove legacy fallbacks, and prove refusal propagation.
 
 - **Breaking (Rust API):** decoder `version`, `feature_preimage`, `feature_digest`, `to_value` and
   `record_into`, plus `backends::backend_version`, return `tessera_core::Result` around their prior values
   (#1064, part 2a). Migrate callers with `?` before inspecting `Option` or using the returned value.
   Resolution refusals propagate to sealing and `info`; the current resolution and all sealed bytes are unchanged.
-  Part 2c will wire declared roots and resolved identities and remove legacy fallbacks.
 
 - **Breaking (Rust API):** `Pkg::deps` now contains source-qualified `Edge` values instead of tuples (#1064).
   Migrate `(name, version)` destructuring/construction to `Edge { name, version, source }`.
-  `resolve(name, Some(version))` now returns `None` for ambiguous name/version pairs instead of the first match.
+  Before part 2c, `resolve(name, Some(version))` returned `None` for ambiguous pairs instead of the first match.
 
 - **Breaking Rust API:** decoder classification now takes an explicit lane; `LANES` replaces the global
   `IN_DIGEST`/`EXCLUDED` tables, and `lane_preimage`/`lane_preimage_in` require the lane argument (#1063).

@@ -48,50 +48,105 @@
 //!   by walking up from its manifest, so packaged builds did seal versions. The crate is not published.
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
-use crate::decode_path::{lane_preimage_in, lane_roots, parse_lock, resolve, Pkg};
+use crate::decode_path::{
+    declared_lane_roots, lane_preimage, parse_lock, refusal, resolve, Pkg, LANES,
+};
+use tessera_core::Result;
 
 /// The workspace lockfile and this crate's manifest, as compiled into this unit.
 #[cfg(tessera_workspace_lock)]
-const SOURCES: Option<(&str, &str)> = Some((
+const SOURCES: Option<(&str, &str, &str)> = Some((
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")),
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml")),
 ));
 #[cfg(not(tessera_workspace_lock))]
-const SOURCES: Option<(&str, &str)> = None;
+const SOURCES: Option<(&str, &str, &str)> = None;
 
 /// The parsed resolution: every locked package, and each lane's pre-image.
 struct Resolution {
     pkgs: Vec<Pkg>,
     preimages: BTreeMap<String, String>,
+    versions: BTreeMap<String, String>,
 }
 
-static RESOLUTION: LazyLock<Option<Resolution>> = LazyLock::new(|| {
-    let (lock, cargo_toml) = SOURCES?;
+static RESOLUTION: OnceLock<Resolution> = OnceLock::new();
+
+fn build_resolution(lock: &str, member: &str, workspace: &str) -> Result<Resolution> {
     let pkgs = parse_lock(lock);
-    let preimages = lane_roots(cargo_toml)
-        .into_iter()
-        .filter_map(|(lane, roots)| Some((lane.clone(), lane_preimage_in(&pkgs, &lane, &roots)?)))
-        .collect();
-    Some(Resolution { pkgs, preimages })
-});
-
-/// The result boundary prepares typed refusal propagation for #1064 part 2b; this slice preserves
-/// the legacy lookup and pre-image derivation, including their absence semantics.
-///
-/// The version `krate` resolved to in this build, or `None` with no workspace lockfile — or when the name
-/// is ambiguous (two versions locked), which [`resolve`] refuses to guess.
-pub(crate) fn version_of(krate: &str) -> tessera_core::Result<Option<&'static str>> {
-    Ok(RESOLUTION
-        .as_ref()
-        .and_then(|r| resolve(&r.pkgs, krate, None).map(|p| p.version.as_str())))
+    let roots = declared_lane_roots(
+        member,
+        workspace,
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")),
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml")),
+        &pkgs,
+    )?;
+    let mut preimages = BTreeMap::new();
+    let mut versions = BTreeMap::new();
+    for (lane, roots) in roots {
+        let declaration = LANES
+            .iter()
+            .find(|d| d.lane == lane)
+            .ok_or_else(|| refusal(&lane, "missing lane classification"))?;
+        for (key, p) in &roots {
+            versions.insert(key.clone(), p.version.clone());
+        }
+        preimages.insert(lane, lane_preimage(&pkgs, &roots, declaration)?);
+    }
+    Ok(Resolution {
+        pkgs,
+        preimages,
+        versions,
+    })
 }
 
-/// The `v2;pins=…` pre-image of the ingest lane named by its Cargo feature (`parquet`, `arrow`, `csv`,
-/// `npz`), or `None` with no workspace lockfile or for a lane with no third-party decode path.
-pub(crate) fn preimage_of(lane: &str) -> tessera_core::Result<Option<&'static str>> {
-    Ok(RESOLUTION
-        .as_ref()
-        .and_then(|r| r.preimages.get(lane).map(String::as_str)))
+/// Cache successful resolutions only, propagating refusals without losing their package identity.
+fn resolution() -> Result<Option<&'static Resolution>> {
+    let Some((lock, member, workspace)) = SOURCES else {
+        return Ok(None);
+    };
+    if let Some(r) = RESOLUTION.get() {
+        return Ok(Some(r));
+    }
+    let r = build_resolution(lock, member, workspace)?;
+    Ok(Some(RESOLUTION.get_or_init(|| r)))
+}
+
+/// The version of a declared lane dependency key, or a uniquely named locked package for other backends.
+/// Missing or ambiguous identities refuse; only a build without a workspace lockfile returns `None`.
+pub(crate) fn version_of(key: &str) -> Result<Option<&'static str>> {
+    let Some(r) = resolution()? else {
+        return Ok(None);
+    };
+    if let Some(version) = r.versions.get(key) {
+        return Ok(Some(version));
+    }
+    Ok(Some(resolve(&r.pkgs, key, None)?.version.as_str()))
+}
+
+/// The compiled lane pre-image; unknown lanes refuse instead of silently omitting the digest.
+pub(crate) fn preimage_of(lane: &str) -> Result<Option<&'static str>> {
+    let Some(r) = resolution()? else {
+        return Ok(None);
+    };
+    r.preimages
+        .get(lane)
+        .map(|p| Some(p.as_str()))
+        .ok_or_else(|| refusal(lane, "no resolved lane pre-image"))
+}
+
+#[cfg(all(test, tessera_workspace_lock))]
+mod tests {
+    use super::*;
+    #[test]
+    fn compiled_resolution_honors_declared_only_roots() {
+        let (lock, member, workspace) = SOURCES.unwrap();
+        let declared = member.replace(r#"csv = ["dep:csv"]"#, "csv = []")
+            + "\n[package.metadata.tessera.decode-roots]\ncsv = [\"csv\"]\n";
+        let declared = build_resolution(lock, &declared, workspace).unwrap();
+        let expected = build_resolution(lock, member, workspace).unwrap();
+        assert_eq!(declared.preimages, expected.preimages);
+    }
 }

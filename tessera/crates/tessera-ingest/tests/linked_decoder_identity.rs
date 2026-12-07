@@ -19,7 +19,9 @@
 //! version into the same target dir. Before #979 the second run failed here; see the PR for the transcript.
 
 use tessera_ingest::backends::backend_version;
-use tessera_ingest::decode_path::{lane_preimage, lane_roots, parse_lock, resolve, Pkg};
+use tessera_ingest::decode_path::{
+    declared_lane_roots, lane_preimage, parse_lock, resolve, Pkg, LANES,
+};
 use tessera_ingest::decoder::{Decoder, ALL};
 
 /// This checkout's `Cargo.toml` and workspace `Cargo.lock`, read now rather than at build time.
@@ -36,7 +38,7 @@ fn this_checkout() -> (String, Vec<Pkg>, String) {
 /// The version this checkout's lockfile resolved for `krate`.
 fn locked_version(pkgs: &[Pkg], krate: &str) -> String {
     resolve(pkgs, krate, None)
-        .unwrap_or_else(|| panic!("{krate} resolves at exactly one version"))
+        .unwrap_or_else(|e| panic!("{krate} resolves at exactly one version: {e}"))
         .version
         .clone()
 }
@@ -58,8 +60,17 @@ fn lane_of(d: &Decoder) -> Option<(Option<&'static str>, &'static str)> {
 
 #[test]
 fn every_sealed_decoder_triple_matches_this_checkouts_resolution() {
-    let (cargo_toml, pkgs, lock) = this_checkout();
-    let lanes = lane_roots(&cargo_toml);
+    let (cargo_toml, pkgs, _) = this_checkout();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = std::fs::read_to_string(dir.join("../../Cargo.toml")).unwrap();
+    let lanes = declared_lane_roots(
+        &cargo_toml,
+        &workspace,
+        &dir.join("Cargo.toml"),
+        &dir.join("../../Cargo.toml"),
+        &pkgs,
+    )
+    .unwrap();
     // Empty under `--no-default-features`: no lane compiled in, nothing sealed, nothing to compare.
 
     for d in ALL {
@@ -86,7 +97,8 @@ fn every_sealed_decoder_triple_matches_this_checkouts_resolution() {
             .find(|(l, _)| l == lane)
             .unwrap_or_else(|| panic!("lane {lane} declared in Cargo.toml"))
             .1;
-        let want_preimage = lane_preimage(&lock, lane, roots).expect("a third-party lane has pins");
+        let want_preimage =
+            lane_preimage(&pkgs, roots, LANES.iter().find(|d| d.lane == lane).unwrap()).unwrap();
         assert_eq!(
             d.feature_preimage().unwrap(),
             Some(want_preimage.as_str()),
