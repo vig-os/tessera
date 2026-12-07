@@ -12,7 +12,7 @@ name: Check release assets
       - .github/workflows/check-release-assets.yml
       - scripts/check-release-assets.py
       - scripts/release-assets.txt
-      - scripts/tests/fixtures/release-alpha*-assets.json
+      - scripts/tests/fixtures/release-alpha*.json
 permissions:
   contents: read
 jobs:
@@ -28,7 +28,6 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+          RELEASE_PLAN: ${{ inputs.plan }}
         run: |
-          gh release view "$RELEASE_TAG" --json assets > release-assets.json
-          python3 scripts/check-release-assets.py release-assets.json
+          python3 scripts/check-release-assets.py --verify-plan

@@ -1,0 +1,494 @@
+{
+  "dist_version": "0.32.0",
+  "announcement_tag": "v0.1.0-alpha.8",
+  "announcement_tag_is_implicit": false,
+  "announcement_is_prerelease": true,
+  "announcement_title": "0.1.0-alpha.8 - 2026-11-27",
+  "announcement_changelog": "### Format break\n\n- **Repositories must be re-created; there is no migration verb.** This release completes ADR-0067. It adds\n  repository layout 2 (`tessera-repository 2`), with typed refs in `refs/lineages/` and `refs/pins/` (#1005), and\n  collections stored as repository objects with `sources` version edges (#1004, #1012, #1022). It also adds atomic\n  `commit_collection` with `log` and `history` (#1028), pins (#1033) and the CLI (#1038). A repository from an\n  earlier alpha is refused with `UnsupportedRepositoryLayout`, which names the layout found and the one required.\n  Re-import from the source products, as the owner ruled on 2026-11-26.\n- **Collection member file names are encoded (#1006).** Local collection directories and S3 prefix exports written by\n  an earlier alpha must be re-created. Members found under the old underscore or raw-id names are refused, not read.\n- **Some sealed products no longer read as one table.** Readers now refuse a table group whose leaves disagree\n  on `unit`, `scale` or `referencing`, as well as on names, dtypes or nullability (#978, #1011). A product sealed by\n  alpha.7 with such a mix still verifies, but its group read fails with a typed `SchemaMismatch`. Every other `.tsra`\n  reads as before.\n- **CLI exit codes are a contract (#1038).**\n  - `4`: the ref moved; reread and retry.\n  - `5`: refused by the rules, such as a kind mismatch, a missing member, a missing fork token or an invalid name.\n  - `6`: the store is damaged, or the repository has an unsupported layout. Every alpha.7 repository exits 6.\n  - `3`: the backend was not compiled in.\n  - `1`: any other failure.\n- **Breaking Rust API.**\n  - `SchemaMismatch` carries a typed `SchemaMismatchKind`, and malformed specs are a separate `MalformedTableSpec`\n    (#1021). Both are `#[non_exhaustive]`.\n  - `same_value_contract` takes `ValueContract` views, and `LogicalTableError` no longer implements `Eq` (#1021).\n  - `InvalidLineage` became `InvalidRefName` (#1005).\n  - `Decoder`'s `version` and `pins` fields are now methods (#979).\n- **Writers refuse what readers would refuse.** Sealing a table whose leaves disagree on that column contract fails\n  (#978, #1011). That includes independent tables sharing a numbered prefix (`run_0001`, `run_0002`) whose columns\n  differ: give them distinct names.\n- **Thread budget.** Worker pools honour `TESSERA_MAX_THREADS`, clamped to the CPU count (#703).\n\n### Added\n\n- `tessera-py`: a schema mismatch raised as `TesseraError` exposes `kind`, `column`, `field`, `expected` and `found`\n  (#1024, #1029). A future kind reports `kind=\"unknown\"`.\n- Repository CLI failures use stable exit codes: 4 for moved refs (reread before retrying), 5 for\n  rule refusals, and 6 for damaged or unsupported stores. Existing codes 0–3 retain their meanings.\n  Read-time ref/target damage is distinct from write-time kind, unstored pin and missing block refusals.\n  Pin diagnostics name logical refs, and `pin ls` emits JSON-quoted names (#1002).\n- Durable repository pins: `set_pin`, `remove_pin`, `read_pin` and `pins()` with typed product or\n  collection targets, fenced CAS and durable publication/removal (ADR-0067 step 6, #1001).\n  Pins remain independent of same-named lineages and retain nested members after `forget`;\n  removal permits GC only when no other root reaches the objects. Pins override retention classes.\n- Atomic `Repository::commit_collection` validates CAS, lineage kind and identity, supersedes pins and\n  recursive member closure before storage; new products, payloads and sub-collections can be supplied in\n  the same fenced call. Collection commits use the existing log cache. `Repository::history` returns\n  distinct sealed versions in depth-first preorder, supersedes before forked_from, and reports unreadable\n  predecessors with typed errors and bounded provenance paths (ADR-0067 step 5, #1000).\n- Repository collection storage and typed collection refs (ADR-0067 step 4, #999). `put_collection` and\n  `get_collection` address canonical collection bytes by their seal. `set_ref` infers and verifies the object\n  kind, refusing bare blocks; reads refuse record/object kind mismatches. Garbage collection recursively marks\n  collection members and version edges, aborting before deletion on missing, unreadable or wrong-kind members\n  with the full path from the root ref. Shared versions are read once with no depth cutoff.\n- `ObjectKind::of` classifies version-object bytes without guessing (ADR-0067 step 3, #998).\n  Ambiguous shapes are refused. `collection::diff` reports added, removed and repinned members in\n  collection order, detects relative order changes, and refuses duplicate member references.\n- Collections carry sealed `sources` edges with `supersedes` and `forked_from` roles (ADR-0067 step 2, #997).\n  Version edges reference a predecessor's id and pin its manifest seal, independently of the member MMR.\n  `CollectionBuilder::add_source` records edges; `with_id_inputs` accepts caller-declared identity, including\n  the required `fork` token (neither empty nor whitespace-only) for a forked lineage. Both version roles\n  require a predecessor seal pin. One writer validation rule refuses missing, empty, or whitespace-only\n  fork tokens and missing/empty pins with `Error::Invalid` when sealing, recomputing a seal or emitting\n  canonical/stored bytes, including after public-field mutations. Readers\n  still verify received bytes. Empty sources are omitted, preserving existing collection bytes.\n  Native, reference and wasm readers share seal vectors.\n\n### Changed\n\n- Automatic worker pools (including array codecs and parallel blob hashing) and benchmark sizing honour `TESSERA_MAX_THREADS`; Nix tests pass their CPU\n  budget through to Tessera. Budgets are cached and capped at system parallelism with one clamp note;\n  invalid budgets are logged and ignored. Wall-clock grid-decode and HDF5\n  ratchets require `TESSERA_PERF_RATCHET=1` on reserved CPUs instead of gating on reported core counts (#703).\n- **breaking**: `SchemaMismatch` now carries a typed `SchemaMismatchKind` instead of `detail` (#1021).\n  Callers matching this error must handle column counts, names and typed contract-field values.\n  Only the first difference is displayed. Malformed table specs now report `Error::MalformedTableSpec`.\n  `LogicalTableError` retains `PartialEq` but no longer implements `Eq`, since diagnostics retain floats.\n- **breaking**: table leaves must agree exactly on `unit`, `scale` and the complete `referencing`\n  descriptor, as well as names, order, dtypes and nullability (#1011). Sealing and group reads refuse\n  mismatches with `SchemaMismatch`, including group reads of already-sealed products. Descriptions\n  and labels may still differ. `same_value_contract` now accepts two borrowed `ValueContract` views.\n  Rename independent tables or convert their values and metadata before sealing.\n- Repository lineage kinds are fixed until forgotten: `commit` and `set_ref` reject kind changes with\n  `LineageKindMismatch` before writing. Typed object reads name `ObjectKindMismatch` separately from ref-record\n  mismatches. GC stores traversal paths by parent index and renders them only on error; long source chains\n  report a version/object count while retaining the full member path (#999).\n- **breaking (writers)**: independent tables sharing a legacy numbered prefix, such as `run_0001`\n  and `run_0002`, must agree on column count, names, order, dtypes and nullability to seal (#978).\n  Rename independent tables without a shared `_NNNN` prefix, for example `run_first` and `run_second`.\n  Existing products retain the legacy read rule; incompatible group reads remain refused.\n- **breaking**: repositories now require layout 2 (`tessera-repository 2`), with typed product ref records\n  in `refs/lineages/` and `refs/pins/` and lineage caches in `log/lineages/` (ADR-0067 step 1, #996).\n  Every other layout, including an unmarked empty directory, is refused. There is no migration verb: seal tips\n  with the build that wrote the old repository, then import into a new one. Both namespaces share injective\n  percent-encoding and a 249-byte name bound; `InvalidRefName` replaces `InvalidLineage`. Garbage collection\n  roots include both namespaces and corrupt records or stray entries abort it before any deletion.\n\n### Fixed\n\n- Repository initialization writes the `tessera-repository 2` marker first and atomically, so a crashed\n  `init` can be re-run to finish a partial skeleton. `open` refuses marked but incomplete repositories\n  and names `tessera init` as the recovery command. `init` writes nothing into a directory it refuses (#1007).\n- **Collection member filenames are injective (#994).** Members and repository refs share the percent encoder\n  from #975 (`a:b` → `a%3ab`, `a_b` → `a_b`, `Ab` → `%41b`). Ref filenames are unchanged. Local collections,\n  ingest output and S3 prefix exports use the same encoded stems, including nested descriptors and seals.\n  Older local underscore layouts and raw-id prefix exports must be recreated from source products; verification\n  diagnoses a legacy layout only when an old-named file exists, without reading legacy aliases. Missing-member errors\n  report the encoded filename; `collection ls` marks absent members and continues listing.\n  OCI artifacts remain digest-addressed and need no filename migration.\n- Refuse partitioned and legacy flat tables whose leaves disagree on column names, dtypes or\n  nullability before sealing or packing (#978). Readers continue to refuse incompatible sealed tables.\n- **The sealed `ingest_decoder` names the decoder the binary links (#979).** Its `version` and its `features`\n  pre-image were read from `Cargo.lock` by `tessera-ingest`'s build script, whose output cargo reuses across two\n  checkouts that share a target dir. A binary could link parquet 58.4.1 and seal `=58.4.2`. The library now takes\n  the resolution with `include_str!` in its own compile unit, which cargo rebuilds whenever a linked crate\n  changes. `tessera info` reads the same values. No sealed value moves on a clean build, so the ingest corpus is\n  unchanged (ADR-0056 §6a, amendment #979). `Decoder`'s `version` and `pins` fields are replaced by the\n  `Decoder::version()` method and the existing `Decoder::feature_preimage()`.\n- **Distinct lineages no longer share a ref file (#975).** Ref and log cache names were made by replacing `:`, `/`\n  and `\\` with `_`, so `a:b` and `a_b` shared one tip: a commit on one replaced the other's tip, or since #946 was\n  refused with `RefMoved`. Names are now percent-encoded (`blake3:3f…` → `refs/lineages/blake3%3a3f…`), injective on\n  case-insensitive file systems too (ADR-0036, 2026-11-25 amendment).",
+  "announcement_github_body": "## Release Notes\n\n### Format break\n\n- **Repositories must be re-created; there is no migration verb.** This release completes ADR-0067. It adds\n  repository layout 2 (`tessera-repository 2`), with typed refs in `refs/lineages/` and `refs/pins/` (#1005), and\n  collections stored as repository objects with `sources` version edges (#1004, #1012, #1022). It also adds atomic\n  `commit_collection` with `log` and `history` (#1028), pins (#1033) and the CLI (#1038). A repository from an\n  earlier alpha is refused with `UnsupportedRepositoryLayout`, which names the layout found and the one required.\n  Re-import from the source products, as the owner ruled on 2026-11-26.\n- **Collection member file names are encoded (#1006).** Local collection directories and S3 prefix exports written by\n  an earlier alpha must be re-created. Members found under the old underscore or raw-id names are refused, not read.\n- **Some sealed products no longer read as one table.** Readers now refuse a table group whose leaves disagree\n  on `unit`, `scale` or `referencing`, as well as on names, dtypes or nullability (#978, #1011). A product sealed by\n  alpha.7 with such a mix still verifies, but its group read fails with a typed `SchemaMismatch`. Every other `.tsra`\n  reads as before.\n- **CLI exit codes are a contract (#1038).**\n  - `4`: the ref moved; reread and retry.\n  - `5`: refused by the rules, such as a kind mismatch, a missing member, a missing fork token or an invalid name.\n  - `6`: the store is damaged, or the repository has an unsupported layout. Every alpha.7 repository exits 6.\n  - `3`: the backend was not compiled in.\n  - `1`: any other failure.\n- **Breaking Rust API.**\n  - `SchemaMismatch` carries a typed `SchemaMismatchKind`, and malformed specs are a separate `MalformedTableSpec`\n    (#1021). Both are `#[non_exhaustive]`.\n  - `same_value_contract` takes `ValueContract` views, and `LogicalTableError` no longer implements `Eq` (#1021).\n  - `InvalidLineage` became `InvalidRefName` (#1005).\n  - `Decoder`'s `version` and `pins` fields are now methods (#979).\n- **Writers refuse what readers would refuse.** Sealing a table whose leaves disagree on that column contract fails\n  (#978, #1011). That includes independent tables sharing a numbered prefix (`run_0001`, `run_0002`) whose columns\n  differ: give them distinct names.\n- **Thread budget.** Worker pools honour `TESSERA_MAX_THREADS`, clamped to the CPU count (#703).\n\n### Added\n\n- `tessera-py`: a schema mismatch raised as `TesseraError` exposes `kind`, `column`, `field`, `expected` and `found`\n  (#1024, #1029). A future kind reports `kind=\"unknown\"`.\n- Repository CLI failures use stable exit codes: 4 for moved refs (reread before retrying), 5 for\n  rule refusals, and 6 for damaged or unsupported stores. Existing codes 0–3 retain their meanings.\n  Read-time ref/target damage is distinct from write-time kind, unstored pin and missing block refusals.\n  Pin diagnostics name logical refs, and `pin ls` emits JSON-quoted names (#1002).\n- Durable repository pins: `set_pin`, `remove_pin`, `read_pin` and `pins()` with typed product or\n  collection targets, fenced CAS and durable publication/removal (ADR-0067 step 6, #1001).\n  Pins remain independent of same-named lineages and retain nested members after `forget`;\n  removal permits GC only when no other root reaches the objects. Pins override retention classes.\n- Atomic `Repository::commit_collection` validates CAS, lineage kind and identity, supersedes pins and\n  recursive member closure before storage; new products, payloads and sub-collections can be supplied in\n  the same fenced call. Collection commits use the existing log cache. `Repository::history` returns\n  distinct sealed versions in depth-first preorder, supersedes before forked_from, and reports unreadable\n  predecessors with typed errors and bounded provenance paths (ADR-0067 step 5, #1000).\n- Repository collection storage and typed collection refs (ADR-0067 step 4, #999). `put_collection` and\n  `get_collection` address canonical collection bytes by their seal. `set_ref` infers and verifies the object\n  kind, refusing bare blocks; reads refuse record/object kind mismatches. Garbage collection recursively marks\n  collection members and version edges, aborting before deletion on missing, unreadable or wrong-kind members\n  with the full path from the root ref. Shared versions are read once with no depth cutoff.\n- `ObjectKind::of` classifies version-object bytes without guessing (ADR-0067 step 3, #998).\n  Ambiguous shapes are refused. `collection::diff` reports added, removed and repinned members in\n  collection order, detects relative order changes, and refuses duplicate member references.\n- Collections carry sealed `sources` edges with `supersedes` and `forked_from` roles (ADR-0067 step 2, #997).\n  Version edges reference a predecessor's id and pin its manifest seal, independently of the member MMR.\n  `CollectionBuilder::add_source` records edges; `with_id_inputs` accepts caller-declared identity, including\n  the required `fork` token (neither empty nor whitespace-only) for a forked lineage. Both version roles\n  require a predecessor seal pin. One writer validation rule refuses missing, empty, or whitespace-only\n  fork tokens and missing/empty pins with `Error::Invalid` when sealing, recomputing a seal or emitting\n  canonical/stored bytes, including after public-field mutations. Readers\n  still verify received bytes. Empty sources are omitted, preserving existing collection bytes.\n  Native, reference and wasm readers share seal vectors.\n\n### Changed\n\n- Automatic worker pools (including array codecs and parallel blob hashing) and benchmark sizing honour `TESSERA_MAX_THREADS`; Nix tests pass their CPU\n  budget through to Tessera. Budgets are cached and capped at system parallelism with one clamp note;\n  invalid budgets are logged and ignored. Wall-clock grid-decode and HDF5\n  ratchets require `TESSERA_PERF_RATCHET=1` on reserved CPUs instead of gating on reported core counts (#703).\n- **breaking**: `SchemaMismatch` now carries a typed `SchemaMismatchKind` instead of `detail` (#1021).\n  Callers matching this error must handle column counts, names and typed contract-field values.\n  Only the first difference is displayed. Malformed table specs now report `Error::MalformedTableSpec`.\n  `LogicalTableError` retains `PartialEq` but no longer implements `Eq`, since diagnostics retain floats.\n- **breaking**: table leaves must agree exactly on `unit`, `scale` and the complete `referencing`\n  descriptor, as well as names, order, dtypes and nullability (#1011). Sealing and group reads refuse\n  mismatches with `SchemaMismatch`, including group reads of already-sealed products. Descriptions\n  and labels may still differ. `same_value_contract` now accepts two borrowed `ValueContract` views.\n  Rename independent tables or convert their values and metadata before sealing.\n- Repository lineage kinds are fixed until forgotten: `commit` and `set_ref` reject kind changes with\n  `LineageKindMismatch` before writing. Typed object reads name `ObjectKindMismatch` separately from ref-record\n  mismatches. GC stores traversal paths by parent index and renders them only on error; long source chains\n  report a version/object count while retaining the full member path (#999).\n- **breaking (writers)**: independent tables sharing a legacy numbered prefix, such as `run_0001`\n  and `run_0002`, must agree on column count, names, order, dtypes and nullability to seal (#978).\n  Rename independent tables without a shared `_NNNN` prefix, for example `run_first` and `run_second`.\n  Existing products retain the legacy read rule; incompatible group reads remain refused.\n- **breaking**: repositories now require layout 2 (`tessera-repository 2`), with typed product ref records\n  in `refs/lineages/` and `refs/pins/` and lineage caches in `log/lineages/` (ADR-0067 step 1, #996).\n  Every other layout, including an unmarked empty directory, is refused. There is no migration verb: seal tips\n  with the build that wrote the old repository, then import into a new one. Both namespaces share injective\n  percent-encoding and a 249-byte name bound; `InvalidRefName` replaces `InvalidLineage`. Garbage collection\n  roots include both namespaces and corrupt records or stray entries abort it before any deletion.\n\n### Fixed\n\n- Repository initialization writes the `tessera-repository 2` marker first and atomically, so a crashed\n  `init` can be re-run to finish a partial skeleton. `open` refuses marked but incomplete repositories\n  and names `tessera init` as the recovery command. `init` writes nothing into a directory it refuses (#1007).\n- **Collection member filenames are injective (#994).** Members and repository refs share the percent encoder\n  from #975 (`a:b` → `a%3ab`, `a_b` → `a_b`, `Ab` → `%41b`). Ref filenames are unchanged. Local collections,\n  ingest output and S3 prefix exports use the same encoded stems, including nested descriptors and seals.\n  Older local underscore layouts and raw-id prefix exports must be recreated from source products; verification\n  diagnoses a legacy layout only when an old-named file exists, without reading legacy aliases. Missing-member errors\n  report the encoded filename; `collection ls` marks absent members and continues listing.\n  OCI artifacts remain digest-addressed and need no filename migration.\n- Refuse partitioned and legacy flat tables whose leaves disagree on column names, dtypes or\n  nullability before sealing or packing (#978). Readers continue to refuse incompatible sealed tables.\n- **The sealed `ingest_decoder` names the decoder the binary links (#979).** Its `version` and its `features`\n  pre-image were read from `Cargo.lock` by `tessera-ingest`'s build script, whose output cargo reuses across two\n  checkouts that share a target dir. A binary could link parquet 58.4.1 and seal `=58.4.2`. The library now takes\n  the resolution with `include_str!` in its own compile unit, which cargo rebuilds whenever a linked crate\n  changes. `tessera info` reads the same values. No sealed value moves on a clean build, so the ingest corpus is\n  unchanged (ADR-0056 §6a, amendment #979). `Decoder`'s `version` and `pins` fields are replaced by the\n  `Decoder::version()` method and the existing `Decoder::feature_preimage()`.\n- **Distinct lineages no longer share a ref file (#975).** Ref and log cache names were made by replacing `:`, `/`\n  and `\\` with `_`, so `a:b` and `a_b` shared one tip: a commit on one replaced the other's tip, or since #946 was\n  refused with `RefMoved`. Names are now percent-encoded (`blake3:3f…` → `refs/lineages/blake3%3a3f…`), injective on\n  case-insensitive file systems too (ADR-0036, 2026-11-25 amendment).\n\n## Install tessera-cli 0.1.0-alpha.8\n\n### Install prebuilt binaries via shell script\n\n```sh\ncurl --proto '=https' --tlsv1.2 -LsSf https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-installer.sh | sh\n```\n\n## Download tessera-cli 0.1.0-alpha.8\n\n|  File  | Platform | Checksum |\n|--------|----------|----------|\n| [tessera-cli-aarch64-apple-darwin.tar.xz](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-aarch64-apple-darwin.tar.xz) | Apple Silicon macOS | [checksum](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-aarch64-apple-darwin.tar.xz.sha256) |\n| [tessera-cli-x86_64-apple-darwin.tar.xz](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-x86_64-apple-darwin.tar.xz) | Intel macOS | [checksum](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-x86_64-apple-darwin.tar.xz.sha256) |\n| [tessera-cli-aarch64-unknown-linux-gnu.tar.xz](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-aarch64-unknown-linux-gnu.tar.xz) | ARM64 Linux | [checksum](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256) |\n| [tessera-cli-x86_64-unknown-linux-gnu.tar.xz](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-x86_64-unknown-linux-gnu.tar.xz) | x64 Linux | [checksum](https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256) |\n\n",
+  "releases": [
+    {
+      "app_name": "tessera-cli",
+      "app_version": "0.1.0-alpha.8",
+      "env": {
+        "install_dir_env_var": "TESSERA_CLI_INSTALL_DIR",
+        "unmanaged_dir_env_var": "TESSERA_CLI_UNMANAGED_INSTALL",
+        "disable_update_env_var": "TESSERA_CLI_DISABLE_UPDATE",
+        "no_modify_path_env_var": "TESSERA_CLI_NO_MODIFY_PATH",
+        "print_quiet_env_var": "TESSERA_CLI_PRINT_QUIET",
+        "print_verbose_env_var": "TESSERA_CLI_PRINT_VERBOSE",
+        "download_url_env_var": "TESSERA_CLI_DOWNLOAD_URL",
+        "github_base_url_env_var": "TESSERA_CLI_INSTALLER_GITHUB_BASE_URL",
+        "ghe_base_url_env_var": "TESSERA_CLI_INSTALLER_GHE_BASE_URL",
+        "github_token_env_var": "TESSERA_CLI_GITHUB_TOKEN"
+      },
+      "display_name": "tessera-cli",
+      "display": true,
+      "artifacts": [
+        "source.tar.gz",
+        "source.tar.gz.sha256",
+        "tessera-cli-installer.sh",
+        "sha256.sum",
+        "tessera-cli-aarch64-apple-darwin.tar.xz",
+        "tessera-cli-aarch64-apple-darwin.tar.xz.sha256",
+        "tessera-cli-aarch64-unknown-linux-gnu.tar.xz",
+        "tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256",
+        "tessera-cli-x86_64-apple-darwin.tar.xz",
+        "tessera-cli-x86_64-apple-darwin.tar.xz.sha256",
+        "tessera-cli-x86_64-unknown-linux-gnu.tar.xz",
+        "tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256"
+      ],
+      "hosting": {
+        "github": {
+          "artifact_base_url": "https://github.com",
+          "artifact_download_path": "/vig-os/tessera/releases/download/v0.1.0-alpha.8",
+          "owner": "vig-os",
+          "repo": "tessera"
+        }
+      }
+    }
+  ],
+  "artifacts": {
+    "sha256.sum": {
+      "name": "sha256.sum",
+      "kind": "unified-checksum"
+    },
+    "source.tar.gz": {
+      "name": "source.tar.gz",
+      "kind": "source-tarball",
+      "checksum": "source.tar.gz.sha256",
+      "checksums": {
+        "sha256": "3a74b57f9d644491a4a03a776b1a2ecfc741a783d65368c9b6dc879e5f39b334"
+      }
+    },
+    "source.tar.gz.sha256": {
+      "name": "source.tar.gz.sha256",
+      "kind": "checksum"
+    },
+    "tessera-cli-aarch64-apple-darwin.tar.xz": {
+      "name": "tessera-cli-aarch64-apple-darwin.tar.xz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "aarch64-apple-darwin"
+      ],
+      "assets": [
+        {
+          "name": "CHANGELOG.md",
+          "path": "CHANGELOG.md",
+          "kind": "changelog"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "license"
+        },
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "kind": "readme"
+        },
+        {
+          "id": "tessera-cli-aarch64-apple-darwin-exe-tessera",
+          "name": "tessera",
+          "path": "tessera",
+          "kind": "executable"
+        }
+      ],
+      "checksum": "tessera-cli-aarch64-apple-darwin.tar.xz.sha256",
+      "checksums": {
+        "sha256": "a4d816127f5a2278fe723de8032e0a416e24a9ac00a35a1141840bfc969b2a15"
+      }
+    },
+    "tessera-cli-aarch64-apple-darwin.tar.xz.sha256": {
+      "name": "tessera-cli-aarch64-apple-darwin.tar.xz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "aarch64-apple-darwin"
+      ]
+    },
+    "tessera-cli-aarch64-unknown-linux-gnu.tar.xz": {
+      "name": "tessera-cli-aarch64-unknown-linux-gnu.tar.xz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "aarch64-unknown-linux-gnu"
+      ],
+      "assets": [
+        {
+          "name": "CHANGELOG.md",
+          "path": "CHANGELOG.md",
+          "kind": "changelog"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "license"
+        },
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "kind": "readme"
+        },
+        {
+          "id": "tessera-cli-aarch64-unknown-linux-gnu-exe-tessera",
+          "name": "tessera",
+          "path": "tessera",
+          "kind": "executable"
+        }
+      ],
+      "checksum": "tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256",
+      "checksums": {
+        "sha256": "4431ddc1252eea243d7d761fe7d335e03d854750366519c97619dcd0329895a9"
+      }
+    },
+    "tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256": {
+      "name": "tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "aarch64-unknown-linux-gnu"
+      ]
+    },
+    "tessera-cli-installer.sh": {
+      "name": "tessera-cli-installer.sh",
+      "kind": "installer",
+      "target_triples": [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu"
+      ],
+      "install_hint": "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/vig-os/tessera/releases/download/v0.1.0-alpha.8/tessera-cli-installer.sh | sh",
+      "description": "Install prebuilt binaries via shell script"
+    },
+    "tessera-cli-x86_64-apple-darwin.tar.xz": {
+      "name": "tessera-cli-x86_64-apple-darwin.tar.xz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "x86_64-apple-darwin"
+      ],
+      "assets": [
+        {
+          "name": "CHANGELOG.md",
+          "path": "CHANGELOG.md",
+          "kind": "changelog"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "license"
+        },
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "kind": "readme"
+        },
+        {
+          "id": "tessera-cli-x86_64-apple-darwin-exe-tessera",
+          "name": "tessera",
+          "path": "tessera",
+          "kind": "executable"
+        }
+      ],
+      "checksum": "tessera-cli-x86_64-apple-darwin.tar.xz.sha256",
+      "checksums": {
+        "sha256": "1111ed22a6f366a9e59688376bacb550be90f57f1a47b3e19a20957dd367c80f"
+      }
+    },
+    "tessera-cli-x86_64-apple-darwin.tar.xz.sha256": {
+      "name": "tessera-cli-x86_64-apple-darwin.tar.xz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "x86_64-apple-darwin"
+      ]
+    },
+    "tessera-cli-x86_64-unknown-linux-gnu.tar.xz": {
+      "name": "tessera-cli-x86_64-unknown-linux-gnu.tar.xz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "assets": [
+        {
+          "name": "CHANGELOG.md",
+          "path": "CHANGELOG.md",
+          "kind": "changelog"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "license"
+        },
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "kind": "readme"
+        },
+        {
+          "id": "tessera-cli-x86_64-unknown-linux-gnu-exe-tessera",
+          "name": "tessera",
+          "path": "tessera",
+          "kind": "executable"
+        }
+      ],
+      "checksum": "tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256",
+      "checksums": {
+        "sha256": "6e47b7b35e359ebd162af3b06d302612d6ce47de6e889c0b92c063eea5f32273"
+      }
+    },
+    "tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256": {
+      "name": "tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    }
+  },
+  "systems": {
+    "build:global:": {
+      "id": "build:global:",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 35
+          }
+        }
+      }
+    },
+    "build:local:aarch64-apple-darwin": {
+      "id": "build:local:aarch64-apple-darwin",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "macos": {
+          "os_version": "15.8.2"
+        }
+      }
+    },
+    "build:local:aarch64-unknown-linux-gnu": {
+      "id": "build:local:aarch64-unknown-linux-gnu",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 35
+          }
+        }
+      }
+    },
+    "build:local:x86_64-apple-darwin": {
+      "id": "build:local:x86_64-apple-darwin",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "macos": {
+          "os_version": "15.7.9"
+        }
+      }
+    },
+    "build:local:x86_64-unknown-linux-gnu": {
+      "id": "build:local:x86_64-unknown-linux-gnu",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 35
+          }
+        }
+      }
+    },
+    "host:create:all:": {
+      "id": "host:create:all:",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 35
+          }
+        }
+      }
+    },
+    "host:upload,release:all:": {
+      "id": "host:upload,release:all:",
+      "cargo_version_line": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 35
+          }
+        }
+      }
+    }
+  },
+  "assets": {
+    "tessera-cli-aarch64-apple-darwin-exe-tessera": {
+      "id": "tessera-cli-aarch64-apple-darwin-exe-tessera",
+      "name": "tessera",
+      "system": "build:local:aarch64-apple-darwin",
+      "target_triples": [
+        "aarch64-apple-darwin"
+      ],
+      "linkage": {
+        "system": [
+          {
+            "path": "/usr/lib/libSystem.B.dylib",
+            "package_manager": null
+          },
+          {
+            "path": "/usr/lib/libiconv.2.dylib",
+            "package_manager": null
+          }
+        ],
+        "frameworks": [
+          {
+            "path": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "package_manager": null
+          }
+        ]
+      }
+    },
+    "tessera-cli-aarch64-unknown-linux-gnu-exe-tessera": {
+      "id": "tessera-cli-aarch64-unknown-linux-gnu-exe-tessera",
+      "name": "tessera",
+      "system": "build:local:aarch64-unknown-linux-gnu",
+      "target_triples": [
+        "aarch64-unknown-linux-gnu"
+      ],
+      "linkage": {
+        "system": [
+          {
+            "path": "/usr/lib/aarch64-linux-gnu/libc.so.6",
+            "package_manager": null
+          },
+          {
+            "path": "/usr/lib/aarch64-linux-gnu/libgcc_s.so.1",
+            "package_manager": null
+          },
+          {
+            "path": "/usr/lib/aarch64-linux-gnu/libm.so.6",
+            "package_manager": null
+          }
+        ]
+      }
+    },
+    "tessera-cli-x86_64-apple-darwin-exe-tessera": {
+      "id": "tessera-cli-x86_64-apple-darwin-exe-tessera",
+      "name": "tessera",
+      "system": "build:local:x86_64-apple-darwin",
+      "target_triples": [
+        "x86_64-apple-darwin"
+      ],
+      "linkage": {
+        "system": [
+          {
+            "path": "/usr/lib/libSystem.B.dylib",
+            "package_manager": null
+          },
+          {
+            "path": "/usr/lib/libiconv.2.dylib",
+            "package_manager": null
+          }
+        ],
+        "frameworks": [
+          {
+            "path": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "package_manager": null
+          }
+        ]
+      }
+    },
+    "tessera-cli-x86_64-unknown-linux-gnu-exe-tessera": {
+      "id": "tessera-cli-x86_64-unknown-linux-gnu-exe-tessera",
+      "name": "tessera",
+      "system": "build:local:x86_64-unknown-linux-gnu",
+      "target_triples": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "linkage": {
+        "system": [
+          {
+            "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+            "package_manager": null
+          },
+          {
+            "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+            "package_manager": null
+          },
+          {
+            "path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
+            "package_manager": null
+          }
+        ]
+      }
+    }
+  },
+  "publish_prereleases": false,
+  "force_latest": false,
+  "ci": {
+    "github": {
+      "artifacts_matrix": {
+        "include": [
+          {
+            "runner": "macos-15",
+            "host": "aarch64-apple-darwin",
+            "install_dist": {
+              "shell": "sh",
+              "run": "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+            },
+            "dist_args": "--artifacts=local --target=aarch64-apple-darwin",
+            "targets": [
+              "aarch64-apple-darwin"
+            ],
+            "cache_provider": "github"
+          },
+          {
+            "runner": "ubuntu-22.04-arm",
+            "host": "aarch64-unknown-linux-gnu",
+            "install_dist": {
+              "shell": "sh",
+              "run": "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+            },
+            "dist_args": "--artifacts=local --target=aarch64-unknown-linux-gnu",
+            "targets": [
+              "aarch64-unknown-linux-gnu"
+            ],
+            "packages_install": "sudo apt-get update\nsudo apt-get install cmake",
+            "cache_provider": "github"
+          },
+          {
+            "runner": "macos-15-intel",
+            "host": "x86_64-apple-darwin",
+            "install_dist": {
+              "shell": "sh",
+              "run": "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+            },
+            "dist_args": "--artifacts=local --target=x86_64-apple-darwin",
+            "targets": [
+              "x86_64-apple-darwin"
+            ],
+            "cache_provider": "github"
+          },
+          {
+            "runner": "ubuntu-22.04",
+            "host": "x86_64-unknown-linux-gnu",
+            "install_dist": {
+              "shell": "sh",
+              "run": "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+            },
+            "dist_args": "--artifacts=local --target=x86_64-unknown-linux-gnu",
+            "targets": [
+              "x86_64-unknown-linux-gnu"
+            ],
+            "packages_install": "sudo apt-get update\nsudo apt-get install cmake",
+            "cache_provider": "github"
+          }
+        ]
+      },
+      "pr_run_mode": "plan"
+    }
+  },
+  "linkage": [],
+  "upload_files": []
+}

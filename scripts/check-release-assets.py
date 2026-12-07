@@ -3,7 +3,9 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -22,6 +24,20 @@ def check(release):
         actual - expected,
         {name for name in names if names.count(name) > 1},
     )
+
+
+def release_tag(plan_json):
+    """Require a valid release plan before querying GitHub; never guess a tag."""
+    if not plan_json.strip():
+        raise ValueError("release plan is empty")
+    try:
+        plan = json.loads(plan_json)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"release plan is invalid JSON: {error}") from error
+    tag = plan.get("announcement_tag") if isinstance(plan, dict) else None
+    if not isinstance(tag, str) or not tag.strip() or tag.startswith("-"):
+        raise ValueError("release plan requires a nonempty announcement_tag string")
+    return tag
 
 
 class ReleaseAssetsTest(unittest.TestCase):
@@ -58,17 +74,97 @@ class ReleaseAssetsTest(unittest.TestCase):
                 self.assertEqual(check(reduced), ({asset["name"]}, set(), set()))
 
 
+class ReleasePlanTest(unittest.TestCase):
+    """Exercise the workflow entry point with the unedited alpha.8 dist manifest.
+
+    Captured with: gh release download v0.1.0-alpha.8 --pattern dist-manifest.json
+    The plan fixture is that published asset, renamed release-alpha8-plan.json.
+    """
+
+    def invoke(self, plan, version=8):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--verify-plan",
+                str(ROOT / f"tests/fixtures/release-alpha{version}-assets.json"),
+            ],
+            env={**os.environ, "RELEASE_PLAN": plan},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_historical_plan(self):
+        plan = (ROOT / "tests/fixtures/release-alpha8-plan.json").read_text()
+        self.assertEqual(release_tag(plan), "v0.1.0-alpha.8")
+        result = self.invoke(plan)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.invoke(plan, 9)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing release assets: dist-manifest.json", result.stderr)
+
+    def test_workflow_plan_is_safe_on_pull_requests(self):
+        workflow = (
+            ROOT.parent / ".github/workflows/check-release-assets.yml"
+        ).read_text()
+        self.assertNotIn("fromJson(", workflow)
+        self.assertIn("RELEASE_PLAN: ${{ inputs.plan }}", workflow)
+        self.assertIn("python3 scripts/check-release-assets.py --verify-plan", workflow)
+
+    def test_invalid_plans(self):
+        for plan in (
+            "",
+            " ",
+            "{",
+            "null",
+            "[]",
+            "{}",
+            '{"announcement_tag": null}',
+            '{"announcement_tag": 8}',
+            '{"announcement_tag": " "}',
+            '{"announcement_tag": "--help"}',
+        ):
+            with self.subTest(plan=plan):
+                result = self.invoke(plan)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("release plan", result.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release_json", nargs="?", type=Path)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--verify-plan",
+        action="store_true",
+        help="require RELEASE_PLAN JSON; fetch its release assets unless release_json is supplied",
+    )
     args = parser.parse_args()
     if args.self_test:
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(ReleaseAssetsTest)
+        suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
         return 0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 1
-    if args.release_json is None:
+    if args.verify_plan:
+        try:
+            tag = release_tag(os.environ.get("RELEASE_PLAN", ""))
+        except ValueError as error:
+            sys.stderr.write(f"{error}\n")
+            return 1
+        if args.release_json is None:
+            result = subprocess.run(
+                ["gh", "release", "view", tag, "--json", "assets"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            release = json.loads(result.stdout)
+        else:
+            release = json.loads(args.release_json.read_text())
+    elif args.release_json is None:
         parser.error("release_json is required unless --self-test is set")
-    missing, unexpected, duplicates = check(json.loads(args.release_json.read_text()))
+    else:
+        release = json.loads(args.release_json.read_text())
+    missing, unexpected, duplicates = check(release)
     for label, names in (
         ("missing", missing),
         ("unexpected", unexpected),
