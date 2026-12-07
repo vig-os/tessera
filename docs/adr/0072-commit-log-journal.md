@@ -1,10 +1,11 @@
 # ADR-0072 — Commit-log encoding for small keyed commits
 
-Status: **Proposed** (2026-12-07; revision 2). Design only for [#905](https://github.com/vig-os/tessera/issues/905).
+Status: **Proposed** (2026-12-07; revision 3). Design only for [#905](https://github.com/vig-os/tessera/issues/905).
 Completes the payload hand-off in [ADR-0070 D1/D4](0070-global-atomic-query-cuts.md); uses
 [ADR-0069](0069-keyed-collection-provider.md) for reads and
 [ADR-0071](0071-query-memory-and-verified-spill.md) for reservations and universally encrypted spill.
-Owner choices O1–O3 below remain open; the corresponding publication features must not ship before those rulings.
+Owner decisions (2026-12-07): O1-A, O2-A, O3-A and budget option B are binding; see the decision record below.
+ADR acceptance still awaits review; implementation gates verify these decisions rather than await new rulings.
 
 ## Context and boundaries
 
@@ -45,7 +46,8 @@ epoch change. `path` is the logical-table path, S the canonical logical schema (
 `key_ordinals` the ordered key columns.
 `schema_hash = BLAKE3(JCS({path,S,key_ordinals}))`, using ADR-0020/0066 canonical metadata, wide integers as
 strings. The catalog is content addressed; install/verify it durably with sealed-object publication, then
-reference it from the authoritative checkpoint/state. A row frame repeats only table ID and schema hash.
+reference it from the authoritative checkpoint/state. A row frame carries lineage, epoch and table ID only;
+that tuple resolves exactly one immutable schema_hash. Schema/catalog rebinding always changes epoch.
 Missing catalog bytes/hash mismatch refuse, never fetch an ambient schema by name. Schema changes require a
 whole-version transition and fresh epoch; no implicit widening or type-dependent feature fallback.
 
@@ -58,16 +60,16 @@ then mutation bodies in metadata order, then exactly `receipt_length` opaque cal
 | Metadata field, in order | Encoding |
 |---|---|
 | Codec | u8 = 1 |
-| Original request digest | 32 bytes |
+| Original request digest | Abort only: 32 bytes; absent in Txn |
 | Group count G, mutation count U, receipt length R | u32 each |
 | G group descriptors | Grammar below |
 | U mutation descriptors | u8 opcode, text ref name (empty only for registration) |
 
-A group descriptor is `lineage_uuid[16] || table_id:u32 || schema_hash[32] || replacement_epoch:u64 ||
+A group descriptor is `lineage_uuid[16] || table_id:u32 || replacement_epoch:u64 ||
 cas_mode:u8 || [CAS state] || check_count:u32 || operation_count:u32`. Groups are unique and sorted by
 unsigned UUID bytes, then numeric table ID. Every table of one lineage declares the same epoch/CAS mode/state.
 CAS mode 0 is **no collection precondition**; it carries no CAS state. CAS mode 1 carries `State` below.
-The mandatory epoch/schema binding is a whole-version guard, not a check on unrelated keys or flushes.
+The mandatory epoch guard also fixes the catalog schema; it does not check unrelated keys or flushes.
 No schema, request ID or full collection state is duplicated in the common row-only metadata.
 
 A check is `Key || check_tag:u8 || [revision]`: tag 0 means logically absent, tag 1 means equal to the scoped
@@ -94,7 +96,8 @@ Distinct records still resolve in domain C order. #781 owns reference-resolution
 A cell includes a presence byte: 0 NULL, 1 present. NULL has no value bytes and requires a nullable column.
 Present signed integers use declared-width two's complement; unsigned integers use declared width. `f4`/`f8`
 preserve input IEEE-754 bits, including NaN payloads and signed zero; no arithmetic/normalization is performed.
-Bool is exactly one 0/1 value byte; `str` is `u64 byte_length || UTF-8 bytes`. These are the current supported
+Bool is exactly one 0/1 value byte; `str` is `u32 byte_length || UTF-8 bytes` (cell limit 8 MiB). These are the
+current supported
 `ColumnData` scalar types; unsupported types refuse before append and need a versioned extension.
 Bytes under NULL are omitted. Cross-arch stability is a property of identical typed input bits, not native layout.
 
@@ -104,11 +107,12 @@ all enforce that rule and refuse NULL key cells. A nullable composite key is ref
 a component. Thus `(NULL,x)` cannot alias `(x,NULL)`. Floats are allowed as values, not keys in this version.
 Define `key_hash = BLAKE3("tessera-key-v1\0" || lineage_uuid || table_id:u32 || schema_hash || Key)`.
 Byte equality must agree with #780 key equality; an incompatible accepted #780 contract blocks J3, not an
-implicit second key interpretation. Full Key bytes are retained to disambiguate any hash-index collision.
+implicit second key interpretation. Full Key bytes define index order/equality; key_hash remains a scoped
+revision-token commitment, not an index locator.
 
 ## D2 — CAS, revision scope and exact state transitions
 
-The following CAS/retention semantics are the **recommended O2/O3 profile**, not owner approval by implication.
+The following CAS/retention semantics implement **decided O2-A/O3-A**, not optional safety modes.
 Preparation fixes all caller bytes and selected preconditions before registering the request digest.
 Publication checks those exact conditions against newest committed state; it never fills in a missing expected
 revision, edits the request or silently retries. Two clients updating different keys with CAS mode 0 and
@@ -176,65 +180,89 @@ writes still declare the epoch/schema against which they were prepared, so a swa
 An absence check means current logical absence, deliberately allowing absent-delete-absent; revision checks
 instead detect ABA, including delete/reinsert. Flush never resets last_change or epoch.
 
-Under recommended O3, a content-addressed revision index stores `(full Key, last_change, operation state)`
-for every key changed in the epoch, including tombstones. It is part of domain checkpoint state, outside
-sealed row schemas: each collection checkpoint entry adds `{epoch, revision_root, revision_through}` (JCS hashes
-and string u64s), alongside ADR-0070's map/outcomes. At checkpoint K the immutable index covers changes through K;
-replay derives later index updates from the valid journal suffix. Checkpoint/source descriptors retain both
-root and suffix; the immutable schema catalog does not contain mutable revision roots.
-A flush checkpoints/retains this index independently of its folded row coverage. Journal trim is forbidden until
-a durable checkpoint contains the equivalent revisions/outcomes and all retained sources are protected.
-A tombstone cannot vanish merely because its row log was trimmed or its delta compacted.
+Under decided O3-A, the revision index stores the full Key, last_change and operation state for every key
+changed in the epoch, including tombstones. It is checkpoint metadata outside sealed row schemas. Each collection
+checkpoint entry carries exactly `{epoch, revision_through, tables}` for revisions: string u64 epoch/coverage,
+and tables sorted by numeric table ID. A table descriptor is
+`{table_id, page_hash, stored_length, level, entries}`: integers are decimal strings, page_hash is lowercase
+`blake3:<64 hex>`. At checkpoint K the pages cover revisions through K; the verified journal suffix supplies
+later changes. Checkpoint/source descriptors retain both roots and suffixes; schema catalogs stay immutable.
+Replace/creation starts an empty tables array; Represent/flush preserves it. Journal trim requires a durable
+checkpoint with equivalent revisions, tombstones and outcomes, plus protected roots for retained sources.
 
-Use a compressed binary Patricia index with **fan-out 2**, keyed by the 256-bit key_hash, at most 256
-branch decisions per lookup. Branches skip common bits; unary branches are omitted. The split is the first
-MSB-first bit where a subtree's distinct key_hashes differ; left is 0 and right 1. Split indices strictly
-increase down a path, so the shape is canonical for the key set. A nonempty leaf holds all full keys sharing one
-key_hash, sorted by numeric table ID then unsigned Key bytes, with no duplicate pair; both branch children
-are nonempty.
+### Sorted revision pages and page-hash directory (budget option B)
 
-A plaintext node record is `body_length:u32 || body || node_hash[32]`, with no padding. Node hash is
-`BLAKE3("tessera-revision-node-v1\0" || domain_uuid || lineage_uuid || epoch:u64 || body_length:u32 || body)`.
-Children/root are these raw hashes; the all-zero root denotes the empty index. The checkpoint's schema
-catalog supplies each table's key schema when recomputing a leaf's key_hash. Hash/checkpoint verification
-also checks the canonical split/child membership and leaf order, never trusts an unchecked node locator.
+Use per-table sorted entry pages, target **4,096 stored bytes**, including nonce/tag, not a Merkle Patricia tree.
+Page plaintext
+has a 12-byte header `version:u8=1 || kind:u8 || level:u16 || table_id:u32 || count:u32`, then exactly count
+entries, with no padding, stored node_hash or trailing bytes. Kind 0 is a data page, level 0; kind 1 is a
+directory page, level >=1, whose children all have level-1. Context is domain UUID, lineage UUID, epoch and
+table ID from the retained checkpoint descriptor, never inferred from a page's own claims.
 
-| Node body | Exact bytes |
+| Page entry | Exact bytes |
 |---|---|
-| Leaf, tag 0 | u8 = 0; u32 entry count; entries below |
-| Leaf entry | table_id:u32; Key byte_length:u32; Key; last_change:u64; operation:u8 (0/1/2) |
-| Branch, tag 1 | u8 = 1; split_bit:u16 (0..255); left_hash[32]; right_hash[32] |
+| Data | `Key || last_change:u64 || operation:u8` (0/1/2); Key is schema-delimited, no extra length |
+| Directory | `first_Key || page_hash[32] || stored_length:u32`; first_Key is the child's minimum Key |
 
-For a noncolliding u64 key, Key is 9 bytes: entry 26, leaf record `4+1+4+26+32=67` bytes; a branch record is
-`4+1+2+32+32+32=103` bytes. N noncolliding changed keys need N leaves and N-1 branches, or `170*N-103`
-plaintext bytes (N >= 1), including each node's stored hash. Under recommended O1-A, a separate 24-byte nonce
-and 16-byte tag per encrypted node makes leaves 107, branches 143, total **`250*N-143`**. The node records
-and byte counts are fixed here; protected storage locators/key custody remain O1's protocol and any additional
-mapping/envelope storage must be charged too. Node plaintext is not a public plaintext-hash index under O1-A.
-A revision descriptor's JCS bytes and retained older roots/changed nodes are additional, not included in N.
-Collisions pack several entries in one leaf; stream them with bounded verified buffers/external runs. Enforce
-u32 body/count bounds and configured byte/file quotas before publication; an unrepresentable node refuses
-`RevisionCapacityExceeded`, never loses an entry or allocates its declared size unchecked.
+Data keys and directory fences are strictly increasing in unsigned encoded-Key byte order. Directory fences
+partition disjoint ranges; a child ends before the next fence. An empty table has no root; a nonempty data
+page has at least one entry. The table descriptor entries count is total indexed keys, not physical row count.
+Full Key bytes are retained; key_hash collision handling is unnecessary for lookup. Typed keys/schema validation
+still apply.
 
-Path-copy only changed nodes. Prepare paths/buffers and verified collision runs outside the writer lock;
-source-cache eviction uses ADR-0071's accounted encrypted external runs. Publication fills those reserved slots
-from the newest published state and checks only declared key/CAS conditions plus epoch/schema guards. Unrelated
-path changes are not a hidden collection-CAS failure or a mutation of the digested request. This prepared update
-algorithm acquires no new grant, scratch run or spill lock and does not resubmit/retry a transaction.
-Suffix records are the sole synchronous durable index update: no revision-index object sync per row. Checkpoints
-build durable index objects off the publication path and publish roots under P7. Repeated changes to one key
-replace one live entry; space is O(distinct changed keys plus tombstones), not O(commits). Old roots/changed nodes
-stay until their readers/checkpoints release them, then P11 reclaims them. An epoch swap retires its old root
-under the same leases. D3 counts the live index together with the untrimmed journal, rather than amortizing
-away a permanent distinct-key cost.
+Every stored page is `nonce[24] || ciphertext || tag[16]` using XChaCha20-Poly1305, with a fresh nonce and the
+per-domain recoverable key selected by the checkpoint's key ID.
+Let `page_context = domain_uuid || lineage_uuid || epoch:u64 || table_id:u32 || level:u16`.
+AEAD associated data is `"tessera-revision-page-aead-v1\0" || page_context`.
+`page_hash = BLAKE3("tessera-revision-page-v1\0" || page_context || stored_page_bytes)` is computed while
+writing ciphertext and is also its immutable storage locator. It is stored only in the parent directory or
+checkpoint table descriptor, never appended to the page itself. There is **one AEAD per page**, including
+directory pages. No plaintext-key hashes/fences leak through filenames or unencrypted directory files.
+The verified checkpoint digest binds the encrypted revision descriptor and hence the complete page-hash directory.
 
-This is bounded resident workspace and bounded-depth update work, **not** constant total storage or a measured
-flat-cost proof. Adversarial hash collisions use bounded external leaf walks; they do not claim O(1) work.
-Persist finite revision-byte/file quotas in domain configuration; use the existing ADR-0071 disk quotas for
-temporary work. Reserve worst-case update/maintenance workspace before append; no capacity means typed
-`RevisionCapacityExceeded` before commit, never forgotten tombstones or hidden retries. O3 must decide durable
-retention/quota policy before J4/P7/P11 can ship; P15 measures checkpoint/write amplification and 100,000-commit
-cost, including unique keys and repeated updates. Raising quotas is explicit reviewed configuration.
+**Checkpoint split/merge rules.** Outside publication, stream-merge the old pages with the suffix through K,
+keeping the highest-C revision per Key and every delete/redirect tombstone. Locate touched leaf ranges by the
+old directory; include their immediate right neighbor (left at the right edge), coalesce overlapping ranges,
+and rebuild them in ascending range order. Reuse all unchanged pages/child hashes. Fill replacement pages
+in order to the 4 KiB stored target without splitting an entry; no padding or 4 KiB-plus-tag page is written. Merge
+adjacent ordinary pages when their combined
+header/entries plus the one nonce/tag fit; otherwise rebalance an under-half-full final page with its ordinary left
+neighbor at the
+valid entry boundary minimizing byte imbalance (ties choose the earlier boundary). Apply the same rules to
+directory entries, propagating changed fences upward. Build a fresh tree from an empty index by the same fill
+and final-pair rules. A root with one child collapses to that child. No revision is removed by merging.
+The snapshot bytes are deterministic given the old directory and covered operations, not independent of
+checkpoint history; this does not affect canonical sealed row bytes or query answers.
+
+A single wide data entry gets its own oversized page. Directory pages must combine at least two children
+unless they are a collapsed root, even if two wide fences exceed the target; otherwise wide keys could prevent
+tree-height reduction. Enforce Key <=8 MiB, stored page <=32 MiB, directory level <=64, and at most 4,096 catalog
+tables per collection as unmeasured engineering limits. Pages remain bounded/streamable under ADR-0071 grants;
+a required indivisible buffer that cannot fit returns its typed allocation error. Check quotas/lengths/counts
+before allocation, never split a key, silently drop an entry or repeatedly partition until it fits.
+
+**Lookup/integrity.** Resolve the table root from the checkpoint-bound revision descriptor (<=1 MiB metadata,
+accounted before retention). At each directory binary-search the last fence <= requested Key, or report absent
+from this checkpoint index when before the first fence. Read only that child, keeping the next fence as an
+exclusive upper bound. First compare actual stored length and BLAKE3 against the **parent's expected** page_hash;
+then authenticate/decrypt under the expected context before parsing any fence/key. Validate header, count,
+level, first fence, strict key ordering, range upper bound and exact byte consumption. A leaf is searched for
+the full Key; absence from the revision index means baseline last_change 0, not logical row absence. Overlay
+later journal revisions from the same cut. Wrong hash/context/AEAD, missing child or invalid structure refuses
+the lookup/query; never skip a page or use a checksum found beside swapped bytes as its own trust anchor.
+Bounded reads use the verified buffers, avoiding verify-then-reread. Directory pages scale logarithmically;
+all frames/pages actually consumed are verified, not a claim to have scanned unread pages.
+
+Page-copy and directory updates occur **at checkpoint time off the publication path**. Row publication appends
+only its one journal record and updates prepared/accounted immutable suffix descriptors; no durable page/index
+sync per row, no path-copying a revision tree under the writer lock. Checkpoint prepares changed pages/directories
+and all objects durably, then P7 publishes/syncs the new roots with prepared resources; an unchanged page can
+be reused. Publication checks the original key/CAS conditions and epoch against newest state without rewriting
+caller bytes or retrying. Old pages remain charged/reachable until all checkpoint/source roots release them;
+P11 reclaims them under the existing GC protocol. Storage is O(distinct changed keys plus tombstones and
+retained versions), not O(repeated commits) or constant total disk. Reserve finite revision-byte/file quotas
+and workspace before append/maintenance; exhaustion returns `RevisionCapacityExceeded`, never revision expiry.
+P15 measures page-copy amplification, directory lookup, spill and whole-session cost rather than assuming flatness.
 
 ### Requests, internal records and registration bootstrap
 
@@ -257,97 +285,105 @@ durable Abort if absent, before another internal operation; missing/corrupt requ
 Clear its pointer durably only after a terminal outcome/high-water is durable. A crash at either pointer seam
 must never reuse the number for different content. This extra metadata/object/directory sync is charged to
 registration/maintenance, then amortized in full session reports; ordinary rows need no such intent or second
-durable row outbox. Under recommended O1-A, encrypt intent bodies/descriptors too; the outer pointer commits
+durable row outbox. Under decided O1-A, encrypt intent bodies/descriptors too; the outer pointer commits
 ciphertext only. Registration errors retain ADR-0070's unknown/exit/recovery behavior. P15 includes this maintenance
 cost.
 
-The request digest is `BLAKE3("tessera-request-v1\0" || domain_uuid || client_uuid || request_number:u64 ||
-metadata_with_its_digest_zeroed || payload)`. It excludes assigned C, encryption nonces and frame context.
-Abort metadata is codec 1, original request digest, G=U=R=0; payload empty. Its frame kind is Abort and its
-request ID is the consumed request, **not** the internal aborting coordinator's ID. Do not recompute a digest
-of the abort. ADR-0070 D3a retains the original outcome/high-water and refuses subsequent Txn for that ID.
-Replay after a checkpoint reconstructs state once; duplicate consumed IDs after its boundary are corruption.
+For Txn, compute the request digest as
+`BLAKE3("tessera-request-v1\0" || domain_uuid || client_uuid || request_number:u64 || metadata || payload)`.
+Txn stores no request digest field: recovery recomputes it from the decoded frame. Preparation/in-flight state,
+retained outcomes and internal.pending still retain it for conflict/uncertainty resolution. It excludes assigned
+C, nonces, predecessor and segment context, so publication does not mutate the digested request.
+Abort only stores the original request's 32-byte digest after codec 1, then G=U=R=0 and empty payload. Abort
+consumes the original client's request ID, not the coordinator's; never recompute a digest of the abort itself.
+ADR-0070 D3a preserves outcome/high-water state and refuses a later Txn for a consumed ID. Checkpoint-covered
+records are boundary-checked; duplicate IDs being replayed after that boundary are corruption, not skipped.
 Application derivation keys and `built_from` remain declared row data, not an invented artifact identity.
 
 ## D3 — Proposed ADR-0070 P2 amendment: framing, bounds and byte budget
 
 ADR-0070 **P2 owns framing**. The following is a proposed ADR-0070 P2 amendment; approval/implementation belongs
 to that protocol. This payload ADR neither changes accepted ADR-0070 bytes nor introduces a second frame writer.
-P2 receives immutable codec bytes/request ID/kind, verifies the digest/CAS, assigns contiguous C and forms:
+P2 receives immutable codec bytes/request ID/kind, checks the prepared digest/CAS, assigns C and forms a
+compact frame. Domain and logical segment UUIDs live once in the verified segment descriptor, together with
+its permitted frame version, key ID, first C and predecessor full record digest. This **immutable logical**
+descriptor excludes physical filenames/generations, closing lengths and terminal digests: inventory updates
+and fresh-inode copying must not change its hash or invalidate copied ciphertext. Its canonical JCS object is
+`{version:1,domain,segment,frame_version:2,key_id,first_c,predecessor}`: UUIDs are canonical lowercase text,
+first_c a string u64, predecessor a lowercase hash, key_id an opaque nonempty resolver ID. Hash its bytes with
+`BLAKE3("tessera-journal-segment-v1\0" || descriptor_bytes)`. ADR-0070 P6 owns durable header/inventory
+encoding and maps this fixed descriptor to physical generations/closed ranges.
+Let `context = domain_uuid[16] || segment_uuid[16] || segment_descriptor_hash[32]`; its hash is inventory-bound. The
+predecessor is the previous full 32-byte record
+digest, or the descriptor's starting predecessor. Neither UUID nor predecessor is repeated per frame.
 
-| Header field, in order | Encoding |
+| Header fields, in order | Encoding |
 |---|---|
 | Magic | 8 ASCII bytes `TSRAJNL1` |
-| Frame version, kind, reserved | u16 = 1 plaintext / 2 encrypted; u8 = 0 Txn / 1 Abort; u8 = 0 |
-| Domain UUID, logical segment UUID | 16 bytes each |
-| C, previous-record digest | u64; 32 bytes |
+| Frame version, kind, reserved | u16 = 2 encrypted; u8 = 0 Txn / 1 Abort; u8 = 0 |
+| C | u64 |
 | Client UUID, request number | 16 bytes; u64 |
-| Metadata length M, stored payload length P | u64 each |
+| Metadata length M, stored payload length P | u32 M/P |
 
-These fields occupy 124 bytes. Append `header_digest[32]` to form the complete 156-byte header, where
-`header_digest = BLAKE3("tessera-domain-header-v1\0" || header_fields[124])`. Read that fixed-size header and
-verify its digest **before** using M/P to locate a frame end or classify EOF; a complete header with a bad
-header digest refuses recovery/admission, even for the final frame. This includes a bit flip in M/P of an
-ACKed final frame which would otherwise move its apparent end beyond EOF. A header can be treated as torn
-only when it is a short matching header prefix outside trusted committed coverage, never a corrupt complete one.
+There are **52 field bytes**. Header digest is the **first 16 bytes** of
+`BLAKE3("tessera-domain-header-v1\0" || context || predecessor[32] || header_fields[52])`.
+Complete header is 68 bytes; frame is `header_fields || header_digest[16] || metadata[M] || stored_payload[P]
+|| record_digest[32]`, fixed overhead **100 bytes**. The full 32-byte trailing record digest is
+`BLAKE3("tessera-domain-frame-v1\0" || context || predecessor || complete_header || metadata || stored_payload)`.
+That full digest, never the truncated header digest, chains the next frame and anchors admitted born commitments.
+Genesis C=1 has zero predecessor; later segments/checkpoints bind their expected next C and predecessor.
 
-Frame is `header_fields || header_digest || metadata[M] || stored_payload[P] || digest[32]`, total `188+M+P`.
-The trailing digest is BLAKE3 over `"tessera-domain-frame-v1\0" || complete_header || metadata || stored_payload`.
-It is the next frame's predecessor, including across segments. Genesis starts C=1/predecessor zero;
-checkpoint/inventory bind later predecessors. Abort and representation records advance C too. No per-collection
-sync/frame or mutable head write is added. After header-integrity validation P2 checks declared lengths against
-finite limits, file range and trusted coverage, then verifies the whole frame before codec decode/publication.
-Tokens anchor expected born digests/proofs independently of mutable bytes. Header/record hashes detect damage;
-they are not authentication against an authorized malicious writer.
+Read the fixed header and verify its digest before trusting M/P for allocation, EOF classification or frame
+boundaries. A complete bad header always refuses, including an ACKed final frame whose corrupted lengths point
+past EOF. The 128-bit header check targets **random corruption**, with accidental undetected alteration
+probability about 2^-128 for a changed header/context. It is not a MAC or an authentication/security boundary.
+XChaCha20-Poly1305 authenticates encrypted frame contents and context, and the full 256-bit record chain plus
+checkpoint/token commitments binds exact stored bytes. No protection against an authorized malicious writer
+who can rewrite all trusted roots is claimed. Header truncation does not truncate these cryptographic anchors.
 
-O1 decides protection of the codec bytes. For the recommended encrypted profile, metadata remains the public
-frame-routing fields above only: set M=0. Stored payload is `nonce[24] || ciphertext || tag[16]`, encrypting
-`codec_metadata || codec_payload` with XChaCha20-Poly1305. AEAD associated data is the exact
-156-byte complete header, including header_digest; the codec's counts determine the split
-within authenticated plaintext. Encrypted frames use version 2, plaintext frames version 1, both with the
-header digest; unknown versions refuse. The segment's durable descriptor fixes the permitted version and
-protected-key ID/suite. A disagreement refuses; never auto-detect or fall back to plaintext. A fresh
-random nonce per attempt must not reuse a key/nonce; RNG failure refuses before append. BLAKE3 commits stored
-ciphertext; AEAD verification precedes decoding. Durable keys cannot be ADR-0071's ephemeral job keys. O1 must
-approve key recovery/rotation and descriptor format under P6 before encrypted publication ships. No plaintext
-journal default is selected while O1 is open; all temporary spill is already universally encrypted by ADR-0071.
+O1-A requires encryption: version 2, M=0, stored payload `nonce[24] || ciphertext || tag[16]`, encrypting
+`codec_metadata || codec_payload`. AEAD associated data is
+`"tessera-domain-aead-v1\0" || context || predecessor[32] || complete_header[68]`.
+The decrypted codec counts delimit metadata/payload; parse with finite bounds. Unknown versions or descriptor
+mismatch refuse; there is no plaintext publication profile or fallback. Fresh CSPRNG nonces must not repeat
+under a key; RNG/key-access failure refuses before append. **The client UUID and request number remain plaintext**
+in the header, as do sequence/length/routing metadata; O1-A as applied here accepts that metadata exposure.
+Rows, receipts, schemas and revision directory fences remain encrypted. The public truncated digest contains
+only a commitment to public header/context/chain bytes, not a plaintext row/key hash.
 
-**Overhead derivation, not measurement.** One collection/table, no collection CAS/checks/mutations, empty receipt:
-common metadata is `1+32+3*4=45`, group `16+4+32+8+1+4+4=69`, fixed frame overhead **188**, including the new
-header digest. The #911 six-column row has 358 raw bytes (8+1+1+8+40+300); six presence bytes, two string
-lengths and one op tag add 23, so its encoded operation is 381 bytes with the key stored once. Frame totals:
+**Overhead derivation, not measurement.** For one collection/table, mode 0, no checks/mutations, empty receipt:
+Txn metadata `1+3*4=13`, group `16+4+8+1+4+4=37`, fixed frame 100, AEAD nonce/tag 40. The #911 probe's raw
+row is 358 bytes (8+1+1+8+40+300); six presence bytes, two **u32** string lengths and one op add 15, so each
+operation is 373 bytes, key stored once. Encrypted Txn frame is **`190+373*n`**: 563 bytes for one row,
+37,490 bytes for 100 rows, versus 358 and 35,800 raw. Abort adds its original digest; it is not silently charged
+as a Txn. A receipt adds R; a revision check repeats its Key plus 17; mode 1 adds 56 per group.
 
-| Rows per commit | Raw bytes | Plaintext frame | O1-A encrypted frame |
-|---|---|---|---|
-| 1 | 358 | 683 | 723 |
-| 100 | 35,800 | 38,402 | 38,442 |
+For N=100,000 unique u64 keys, each revision data entry is `9+8+1=18` bytes. A 12-byte page header and
+40-byte nonce/tag leave 4,044 entry bytes per 4 KiB stored target: 224 entries/page, hence 447 data pages.
+Final-pair balancing changes entry counts, not page count or bytes: **`18*N + 52*447 = 1,823,244`** encrypted
+bytes, including every page header, nonce and tag. Each directory entry is `9+32+4=45` bytes; at most 89 fit.
+Level 1 needs 6 pages for 447 entries: `45*447+52*6=20,427` bytes. The level-2 root has 6 entries:
+`45*6+52=322` bytes. Complete encrypted data-plus-directory index is **1,843,993 bytes**; there is no stored
+node_hash or omitted page-hash directory. Root descriptors/checkpoint/configuration costs are added below.
 
-The 40-byte encryption overhead is a nonce plus tag. Even the encrypted one-row **frame alone exceeds 716**
-(2*358); revision 1's 691-byte arithmetic is superseded. A receipt adds R; a revision check repeats its Key
-plus 17; CAS mode 1 adds 56 per group. Replace's new UUID is irrelevant to the row-only case above.
+Take registration at C=1, creation at C=2 (epoch 2), one table, then a first checkpoint bulk-filled from
+the row journal with no old retained roots. At T=100,000 one-row commits through C=100,002, row journal is
+56,300,000 bytes. At T=1,000 hundred-row commits through C=1,002, it is 37,490,000 bytes. In both cases index
+N=100,000 has the bytes above. Let Q
+be the exact JCS revision descriptor with epoch 2 and one table descriptor: table_id 1, root page_hash of the
+usual 71-character hash spelling, stored_length 322, level 2, entries 100000. Q is 208 and 206 bytes respectively.
+Thus stored journal+complete index+revision descriptor is **58,144,201** bytes / 35,800,000 raw for one-row
+commits: **about 1.62x**, leaving **13,455,799** bytes before reaching 2x. The 100-row case is **39,334,199** /
+35,800,000, about 1.10x, leaving **32,265,801** bytes. These are arithmetic, not measurements or release evidence.
 
-Include the persistent index: take T untrimmed commits of n new, noncolliding u64 keys each, checkpointed
-without folding away the row journal; N=T*n. Assume one latest live index, with old superseded nodes reclaimed.
-Plaintext journal plus nodes is `T*(302+381*n) + 170*T*n-103`; recommended O1-A+A (encrypted journal and
-full-epoch encrypted index under O3-A) is **`T*(342+381*n) + 250*T*n-143`**. Neither node hashes nor the per-node AEAD
-cost are omitted. Add Q bytes for the revision descriptor and S for all other live metadata/setup/locator
-costs. For example `JCS({epoch:"1",revision_root:"blake3:<64 hex>",revision_through:"100001"})` is Q=131;
-checkpoint field envelopes, its encryption and unrelated checkpoint state belong in S. Old retained roots
-increase storage further. These formulas describe logical stored bytes; filesystem allocation/metadata and
-transient checkpoint build peaks must also be reported by P15.
-
-At n=1, large T gives **853/358 plaintext or 973/358 encrypted**, about 2.38x / 2.72x, before Q/T and S/T:
-**unique one-row commits fail the <=2 budget by design** with this node format, not merely by an unmeasured risk.
-At T=100,000, epoch 1 and Q=131, encrypted journal+index+descriptor is 97,299,988 bytes versus 35,800,000 raw,
-already over budget before S. At n=100 the itemized encrypted cost tends to 63,442/35,800, about 1.77x; for
-T=1,000, N=100,000, revision_through 1,001 and Q=129, it is 63,441,986 bytes versus 35,800,000 raw, below
-2 while S stays within 8,158,014 bytes. These cuts include creation at C=1 followed by T row commits. These are
-derivations, **not measurements or a full-profile pass**. For repeated writes to one
-key N stays 1; plaintext 683-byte frames can fit after index/setup amortization, while encrypted 723-byte
-one-row frames still fail even before the index. Receipts/checks/old cuts/maintenance consume more headroom.
-No costs are silently excluded. The one-row failure blocks release of that shape under the unchanged budget;
-O1/O3 approval is not a budget waiver. #905/#911/P15 must establish a compliant representation or obtain an
-explicit owner budget decision before claiming that profile; this ADR does neither silently.
+All remaining costs S must fit that headroom: registration/creation frames and intents, catalog/key enrollment,
+segment descriptors/inventories,
+checkpoint field envelopes/encryption, other checkpoint/outcome state, old retained roots/pages, transient
+checkpoint outputs and any additional locator metadata. No cost is silently excluded from #911/P15's full
+verdict. Filesystem allocation/metadata and peak disk are reported separately too. Wider keys, receipts, checks,
+underfilled incremental pages and long-lived cuts change the ratio; the headroom example is not a universal
+<=2 proof or permission to relax the budget. P15 measures both unique-key and repeated-update sessions, including
+checkpoint/copy/directory costs, to establish compliance on reference hardware before release.
 
 Check finite domain-configured limits before allocations: default total stored frame 16 MiB, decoded codec
 metadata 1 MiB, groups 4,096, operations plus checks 65,536, catalog schema 256 KiB, cell 8 MiB, decode workspace
@@ -367,11 +403,16 @@ resources. Reconstruct epochs, revision roots/suffix updates, request high-water
 changes atomically. Checkpoint-covered frames are boundary-checked, not applied twice. Complete valid surviving
 unacknowledged records are committed only after recovery's required durable republication.
 
-A short matching **header prefix** outside trusted committed coverage may be excluded as torn; a complete
-header with a bad header digest must refuse before any M/P-based EOF decision. Only after the complete header's
-independent digest verifies may a genuinely incomplete final body beyond EOF be excluded, provided no trusted
-checkpoint/closed-segment commitment requires those bytes. This distinguishes a torn body under checked lengths
-from a length-field bit flip; a complete bad last frame refuses exactly like an interior bad frame.
+A short header prefix means 1..67 bytes at the final active tail, outside trusted committed coverage.
+Check each available magic/version/reserved/M byte against its constant (M=0), kind against 0/1 when present,
+and each available C byte against the expected next C. Validate any fully present client/request/length field against
+its registered identity/next-number rules and finite bounds; partial unknown fields cannot yet be checked.
+Once all **52 field bytes** exist, compute the expected header digest from the verified segment context and
+predecessor and compare every digest byte actually present. Any mismatch refuses. Such an incomplete prefix
+never certifies or applies a commit; unchecked unknown-field fragments can only be discarded outside committed
+coverage. A complete 68-byte header with a bad digest always refuses before M/P-based EOF decisions.
+Only after that check may a genuinely incomplete final body outside required coverage be excluded. Trusted
+checkpoint/closed-segment ranges always override tail exclusion. Empty EOF has no frame, not a fabricated prefix.
 
 Test bit-flipping each M/P bit of a fully synced, ACKed final frame without changing its header digest: even
 when the apparent end exceeds EOF, recovery refuses and never drops the acknowledged transaction. Also test
@@ -399,50 +440,42 @@ later suffixes, key revisions and application receipts. Before publication the o
 authoritative; after, the new representation plus suffix is authoritative. Only P7/P11 checkpoint and guarded
 inventory-before-unlink GC may reclaim closed segments, respecting #906 roots/leases and revision-index coverage.
 
-## Owner decision required
+## Owner decisions (2026-12-07)
 
-### O1 — Journal encryption at rest
+The owner selected [O1-A/O2-A/O3-A](https://github.com/vig-os/tessera/pull/1163#issuecomment-7486139297)
+and then [budget option B](https://github.com/vig-os/tessera/pull/1163#issuecomment-7487429018) before acceptance.
+These are decided requirements, not open questions or approval gates; ADR-0072 itself remains Proposed.
 
-Options: (A) universally encrypt durable journal rows/receipts/catalog-sensitive metadata with recoverable
-per-domain keys using XChaCha20-Poly1305; (B) require verified storage-layer encryption and leave journal bytes
-plaintext at that layer; (C) explicitly accept plaintext. **Recommend A**, independent of sensitivity tags, matching
-spill's universal
-protection principle. Cost: durable protected key storage/recovery, rotation/backup policy, AEAD framing and
-40 bytes per frame plus encrypted checkpoint/index/catalog/maintenance-intent handling. Unlike job spill, losing
-these keys loses
-committed data. Owner must approve key custody/recovery/rotation before J-E/P6/publication can ship; P2 can
-implement opaque framing and payload fixtures meanwhile. B costs deployment enforcement and trusts storage
-backups; C exposes durable rows/receipts and their backups. Neither is silently selected by this ADR.
+### O1-A — Encrypt the journal with a recoverable per-domain key
 
-### O2 — Collection-CAS semantics for row commits
+Use XChaCha20-Poly1305 for every journal frame, revision/data-directory page, sensitive catalog/checkpoint and
+maintenance intent, independent of sensitivity tags. Configure a protected, recoverable domain-key resolver;
+raw keys never live in repository metadata. Initialization durably binds its domain/key ID; startup must
+retrieve the matching 256-bit key or return `JournalKeyUnavailable`, never fall back to plaintext. J-E proves
+key recovery after coordinator loss, protected memory and missing/wrong-key refusal. New key IDs rotate only
+at a durable segment/checkpoint boundary; retain older keys while any live roots require them. This is durable
+recovery, unlike ADR-0071's intentionally ephemeral spill keys; temporary spill keeps its accepted protocol.
+Cost includes AEAD, enrollment/recovery/rotation, backup/key lifecycle and the explicit header metadata exposure
+in D3. These are implementation/conformance requirements under the decided policy, not a fresh owner ruling.
 
-Options: (A) D2's explicit mode 0 with scoped key checks and mandatory epoch/schema guard, optional mode 1;
-(B) require whole-collection CAS for every row commit. **Recommend A**: independent-key writers coexist,
-while whole-version/representation changes still use mandatory CAS. Cost: durable per-key revision machinery,
-more precondition cases and conflict errors on swaps. B is simpler but unrelated keys conflict and callers
-must explicitly resubmit new requests; silent retries or coordinator-filled expectations are invalid.
-The selected policy blocks J3/J4/P3–P4 public row publication until owner approval; neither mode is advertised
-as the accepted default before that decision. The bytes can represent both without a digest change at publication.
+### O2-A — Mode 0 row commits, optional mode 1
 
-### O3 — Per-key revision retention
+Row-only commits use mode 0 plus optional per-key checks and mandatory epoch/catalog binding; mode 1 remains
+available for caller-chosen collection CAS. Replace/Forget/Represent retain their mandatory CAS contracts.
+J3/J4/P3–P4 test independent-key concurrency, same-key conflict and whole-version invalidation under this
+**decided** policy, with immutable request bytes and no hidden retry or coordinator-filled expectations.
 
-Options: (A) retain D2's revision/tombstone index for the full epoch, with explicit storage quotas and no expiry
-of current-epoch tokens; (B) add explicit revision expiry/floors and return `RevisionExpired` for old tokens,
-including absent/deleted keys. **Recommend A** for durable If-Match/ABA safety and no age-dependent lost updates.
-Cost: storage proportional to all distinct changed/deleted keys, maintenance I/O, quota refusals and indefinitely
-retained old-cut roots; no fixed total-disk promise. D3's node-inclusive derivation puts unique 358-byte
-one-row commits at about 2.72x raw with recommended O1-A plus O3-A, so this shape misses <=2 even without extra
-setup/old-root costs.
-The 100-row itemized case is below 2, with explicitly bounded remaining headroom, not a measured pass.
-Keeping A is still the recommended retention contract; satisfying its one-row byte budget needs a compliant
-representation under #905/#911/P15 or an explicit owner budget ruling, not hidden revision expiry. B bounds
-history only with a separately specified expiry
-protocol, client-visible re-read/conflict handling and conservative invalidation; never silently turn an expired
-tombstone into baseline revision 0. Owner must decide retention/quota policy before J4/J-R/P7/P11 can ship.
-ADR-0070 checkpoint fields need the proposed revision-root/epoch extension described in D2 and the PR body.
+### O3-A — Whole-epoch revisions with quotas
 
-These are #905 design questions, not decisions on kit D61, kit#97 durability tags or acquisition ADRs.
-No amendment to ADR-0069/0070/0071 is made by this document; proposed clarifications/extensions are in the PR body.
+Keep every changed key's revision/tombstone for the whole epoch, with finite storage quotas and no implicit
+expiry. J-R/P7 and J-G/P11 must prove checkpoint/trim/restart equivalence and `RevisionCapacityExceeded` before
+unsafe publication. Budget option B replaces the costly node format with encrypted sorted pages and a bound
+directory; D3 includes their bytes. The owner changed the representation, **not** the <=2 budget or revision
+semantics. Remaining costs include retained old pages, checkpoint copying, quota refusals and full lifetime
+key/backup management. P15 measures full-cost compliance; no constant-total-disk or measured-latency claim.
+
+There is no unresolved O1–O3 decision. Kit D61/durability-tag/acquisition decisions stay with kit. ADR-0069/0071
+are unchanged; ADR-0070 carries the minimal framing/P2 amendment note authorized for this same PR.
 
 ## Alternatives, consequences and budget
 
@@ -456,11 +489,10 @@ No amendment to ADR-0069/0070/0071 is made by this document; proposed clarificat
 
 The owner budget for `committed` commits up to 100 rows remains p50 <=2 ms, p99 <=10 ms, >=500 commits/s,
 flat cost through 100,000 commits and <=2 times raw row bytes staged, including journal, on reference local storage.
-**Consequence:** O1-A+A with this explicit index/frame format fails <=2 for unique one-row 358-byte commits;
-even repeated-key encrypted one-row frames exceed 2. The 100-row itemized shape and amortized plaintext
-repeated-key shape can meet the arithmetic bound within D3's stated assumptions/headroom. Additional costs
-and old-cut retention can worsen them; no full-profile compliance is claimed and the failed shape cannot ship
-as budget-compliant. O1–O3 recommendations remain unchanged; their approval does not relax the budget.
+**Consequence:** budget option B derives about 1.62x for the specified unique one-row encrypted workload,
+including the sorted index and its complete directory. It supersedes the rejected node-format failure;
+it does not replace P15's full-cost test. Receipts/checks/wide keys, underfilled pages, held old roots and
+maintenance consume the stated headroom. No profile is advertised budget-compliant without that evidence.
 
 One row commit has one journal sync across collections/receipt; group commit stays #798 and acknowledges only
 synced whole transactions. No latency result for this codec is claimed. #911/P15 measures preparation, encode,
@@ -468,8 +500,9 @@ sequencer wait, append/sync/publication, end-to-end ack, replay memory/time, ind
 bytes and syscalls. Use 1/100/10,000-row shapes, single/concurrent writers, receipts/checks and group commit;
 record quiet reference hardware/filesystem/load/configuration. Keep the probe's three-trial median p50/rate,
 worst p99 and first/last-tenth <=1.2 interpretation explicit. Measure growth at both 1 and 100 rows, with unique
-keys and repeated updates, and include maintenance/amortized catalog/key overhead. Publish commands/raw verdicts
-in the performance book. Codecs, catalogs and revision indexes reserve/account memory under ADR-0071; spill is
+keys and repeated updates, and include page/directory copying plus maintenance/amortized catalog/key overhead.
+Publish commands/raw verdicts in the performance book. Codecs, catalogs and revision indexes reserve/account memory
+under ADR-0071; spill is
 encrypted/verified, and no spill-manager acquisition, scratch write or new memory grant occurs under writer lock.
 
 ## Conformance and ordered implementation plan (list only; do not file)
@@ -481,9 +514,10 @@ Each implementation gate first fails before its code and passes afterward; no ru
 | Codec | Cross-arch goldens, nullable composite rejection, special float bits, schema/catalog/version refusal |
 | Concurrency | Different-key mode-0 commits both succeed; same-key checks one succeeds; mode-1 conflict explicit |
 | Replacement | Import/set_ref/same-hash swap/forget-recreate invalidate old key revisions; stale preparation refuses |
-| Revision lifetime | Delete/reinsert, flush, checkpoint/trim/restart retain ABA checks; quotas refuse before append |
+| Revision lifetime | ABA checks survive page split/merge/copy and checkpoint/trim/restart; quota refusal |
+| Directory integrity | Ciphertext/length/fence/context/AEAD swaps refuse before use; wide-fence tree height reduces |
 | Tail | ACKed final frame M/P flips and bad header digests refuse before EOF classification |
-| Tail truncation | Only short header prefixes / checked-header partial bodies qualify; zero/garbage tails refuse |
+| Tail truncation | Check every available known header byte/digest prefix; zero/garbage tails refuse |
 | Publication | Atomic rows/receipt; duplicate/aborted IDs refuse; registration/restart bootstrap |
 | Recovery/flush | EIO fatal exit/fresh-inode republication; later suffix/old cuts survive; sealed bytes match batch |
 | Resources | Oversize typed refusal/sealed-object route; collision/quota/spill oracle; P15 full budget verdict |
@@ -492,26 +526,26 @@ Every row below is a reviewed commit <=400 changed lines, including tests/docs. 
 for J1/J2/J3 as separate prerequisites of P2's own capped framing work in the PR body. J1–J6, J-E and J-R
 are private codec/publication/recovery/checkpoint work within ADR-0070's P1–P7 single-PR landing unit.
 J6 completes its P6 integration **before** J-R's P7 integration. J7 onward is later P9–P16 work, not part of
-that landing claim. Owner choices gate semantics/protection as above; no incomplete layout-4 path ships.
+that landing claim. Decided O1-A/O2-A/O3-A conformance gates release; no incomplete layout-4 path ships.
 
 | Step | Change | Dependencies | ADR-0070 hand-off | Cap |
 |---|---|---|---|---|
 | J1 | Metadata/catalog references, digest/limits and rejection goldens | P1 domain identity | P2a -> P2 | 350 |
 | J2 | Scalar/key bytes, byte ordering and bounded cross-arch fixtures | J1 | P2b -> P2 | 400 |
-| J3 | Operation/check/receipt codec and exact mutations | J2; #780/#781; O2 | P2c -> P2–P3 | 400 |
-| J4 | Key epochs/CAS, registration/internal IDs and concurrency | J3; P3; O2/O3 | P4 | 400 |
-| J-E | Approved durable-key/envelope integration and corruption fixtures | J3; O1 | P6 prerequisite | 400 |
+| J3 | Operation/check/receipt codec and exact mutations | J2; #780/#781; decided O2-A | P2c -> P2–P3 | 400 |
+| J4 | Key epochs/CAS, registration/internal IDs and concurrency | J3; P3; decided O2-A/O3-A | P4 | 400 |
+| J-E | Domain-key/envelope integration and corruption fixtures | J3; decided O1-A | P6 prerequisite | 400 |
 | J5 | Prepared catalog/reservation integration; no public source adapter | J4; ADR-0071 S1–S7 | P5 | 400 |
 | J6 | Replay/header/tail/EIO/registration/duplicate-ID integration | J5; J-E; P6 machinery | P6 | 400 |
-| J-R | Revision-node format, checkpoint/suffix/quota integration | J6; O3 | P7 | 400 |
+| J-R | Sorted pages/directory, checkpoint/suffix/quota | J6; decided O3-A | P7 | 400 |
 | J7 | Immutable source adapter, pinned sealed-plus-C mapping/lifetimes | J-R; P8; #910 | P9 | 350 |
 | J8 | Canonical #781 flush, representation CAS and later suffix | J7; #781; P7 | P10 | 400 |
 | J-G | Revision-aware guarded trim/old-root reclamation fixtures | J8; J-R; P11 machinery | P11 | 400 |
 | J9 | Independent-process/cut/recovery/receipt conformance | J-G; P12–P13; ADR-0071 S12 | P14 | 400 |
 | J10 | Full byte/latency/index/replay/growth proof and public contract | J9; #911 | P15–P16 | 350 |
 
-J-E implements the selected O1 profile, not an assumption that A was approved. P6 owns segment/inventory
-bytes; J6 integrates its machinery. P7 owns checkpoint bytes, with J-R adding approved revision roots after
+J-E implements decided O1-A, including durable recovery/rotation and metadata-exposure tests. P6 owns segment/inventory
+bytes; J6 integrates its machinery. P7 owns checkpoint bytes, with J-R adding decided revision-page roots after
 replay works. J7 exposes P9 sources only after P8. J8 owns the P10 flush integration; J-G alone integrates
 P11 revision-aware reclamation after both P7 and P10. Later P12–P14 conformance still gates query release.
 P2 framing fixtures can use opaque codec vectors; no codec or physical segment format is invented by them.
