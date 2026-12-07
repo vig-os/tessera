@@ -1,6 +1,6 @@
 # ADR-0072 — Commit-log encoding for small keyed commits
 
-Status: **Proposed** (2026-12-07; revision 3). Design only for [#905](https://github.com/vig-os/tessera/issues/905).
+Status: **Proposed** (2026-12-07; revision 4). Design only for [#905](https://github.com/vig-os/tessera/issues/905).
 Completes the payload hand-off in [ADR-0070 D1/D4](0070-global-atomic-query-cuts.md); uses
 [ADR-0069](0069-keyed-collection-provider.md) for reads and
 [ADR-0071](0071-query-memory-and-verified-spill.md) for reservations and universally encrypted spill.
@@ -184,10 +184,13 @@ Under decided O3-A, the revision index stores the full Key, last_change and oper
 changed in the epoch, including tombstones. It is checkpoint metadata outside sealed row schemas. Each collection
 checkpoint entry carries exactly `{epoch, revision_through, tables}` for revisions: string u64 epoch/coverage,
 and tables sorted by numeric table ID. A table descriptor is
-`{table_id, page_hash, stored_length, level, entries}`: integers are decimal strings, page_hash is lowercase
+`{table_id, page_hash, stored_length, key_id, level, entries}`: integers are decimal strings, page_hash is lowercase
 `blake3:<64 hex>`. At checkpoint K the pages cover revisions through K; the verified journal suffix supplies
 later changes. Checkpoint/source descriptors retain both roots and suffixes; schema catalogs stay immutable.
-Replace/creation starts an empty tables array; Represent/flush preserves it. Journal trim requires a durable
+Empty revision tables are omitted from tables; never encode a null/zero-hash root or a zero-entry descriptor.
+Replace/creation starts with tables=[] even if the sealed baseline has rows. Nonempty revision tables remain
+present after logical deletes because tombstones are retained. Represent/flush preserves their revisions. Journal
+trim requires a durable
 checkpoint with equivalent revisions, tombstones and outcomes, plus protected roots for retained sources.
 
 ### Sorted revision pages and page-hash directory (budget option B)
@@ -202,17 +205,22 @@ table ID from the retained checkpoint descriptor, never inferred from a page's o
 | Page entry | Exact bytes |
 |---|---|
 | Data | `Key || last_change:u64 || operation:u8` (0/1/2); Key is schema-delimited, no extra length |
-| Directory | `first_Key || page_hash[32] || stored_length:u32`; first_Key is the child's minimum Key |
+| Directory | `first_Key || page_hash[32] || stored_length:u32 || key_id:u32`; first_Key is the child's minimum Key |
 
 Data keys and directory fences are strictly increasing in unsigned encoded-Key byte order. Directory fences
-partition disjoint ranges; a child ends before the next fence. An empty table has no root; a nonempty data
+partition disjoint ranges; a child ends before the next fence. An omitted empty revision table has no root; a
+nonempty data
 page has at least one entry. The table descriptor entries count is total indexed keys, not physical row count.
 Full Key bytes are retained; key_hash collision handling is unnecessary for lookup. Typed keys/schema validation
 still apply.
 
 Every stored page is `nonce[24] || ciphertext || tag[16]` using XChaCha20-Poly1305, with a fresh nonce and the
-per-domain recoverable key selected by the checkpoint's key ID.
-Let `page_context = domain_uuid || lineage_uuid || epoch:u64 || table_id:u32 || level:u16`.
+recoverable domain key named by **that page's parent entry** (or table descriptor for a root), not by the
+checkpoint envelope's current key. Use nonzero u32 domain-local key IDs, encoded as decimal strings in JCS.
+The durable protected key registry binds each ID permanently to an immutable resolver reference/key identity;
+IDs are monotonically allocated and never reused, even after retirement; overflow refuses rotation. Frame
+segment descriptors use the same IDs as string u32s. Enroll/recover the registry before publishing any reference.
+Let `page_context = domain_uuid || lineage_uuid || epoch:u64 || table_id:u32 || level:u16 || key_id:u32`.
 AEAD associated data is `"tessera-revision-page-aead-v1\0" || page_context`.
 `page_hash = BLAKE3("tessera-revision-page-v1\0" || page_context || stored_page_bytes)` is computed while
 writing ciphertext and is also its immutable storage locator. It is stored only in the parent directory or
@@ -220,19 +228,26 @@ checkpoint table descriptor, never appended to the page itself. There is **one A
 directory pages. No plaintext-key hashes/fences leak through filenames or unencrypted directory files.
 The verified checkpoint digest binds the encrypted revision descriptor and hence the complete page-hash directory.
 
-**Checkpoint split/merge rules.** Outside publication, stream-merge the old pages with the suffix through K,
-keeping the highest-C revision per Key and every delete/redirect tombstone. Locate touched leaf ranges by the
-old directory; include their immediate right neighbor (left at the right edge), coalesce overlapping ranges,
-and rebuild them in ascending range order. Reuse all unchanged pages/child hashes. Fill replacement pages
-in order to the 4 KiB stored target without splitting an entry; no padding or 4 KiB-plus-tag page is written. Merge
-adjacent ordinary pages when their combined
-header/entries plus the one nonce/tag fit; otherwise rebalance an under-half-full final page with its ordinary left
-neighbor at the
-valid entry boundary minimizing byte imbalance (ties choose the earlier boundary). Apply the same rules to
-directory entries, propagating changed fences upward. Build a fresh tree from an empty index by the same fill
-and final-pair rules. A root with one child collapses to that child. No revision is removed by merging.
-The snapshot bytes are deterministic given the old directory and covered operations, not independent of
-checkpoint history; this does not affect canonical sealed row bytes or query answers.
+**Checkpoint split rules; no retained-page merge.** Outside publication, stream-merge old revisions with the
+suffix through K, keeping the highest-C revision per Key and every tombstone. Assign insertions by the old
+fences (before the first fence goes to its first leaf during rebuild); copy each affected old leaf independently,
+reusing all unchanged pages and their original page_hash/length/key_id. An unchanged root descriptor retains
+its original key_id too, even when the new checkpoint envelope uses a different key.
+
+Repeated updates keep the same Key/last_change/state widths; entries never disappear during an epoch, so no
+ordinary leaf shrinks and no retained-page merge is performed. On overflow, split that leaf's sorted entries
+to the 4 KiB stored target without splitting an entry. Rebalance an under-half-full final **new output** page
+with its new left neighbor at a valid boundary minimizing byte imbalance (ties choose the earlier boundary).
+Build from an empty index by the same fill/final-pair rules. Directory fence changes can shorten entries;
+copy the affected directory path but do not opportunistically merge retained directory pages. During new
+output construction require at least two children per directory page: a final singleton is redistributed,
+or packed with the preceding pair as one oversized three-child page when wide fences require it. A lone
+root child collapses to that child. Apply the same deterministic boundary rules to new directory output.
+No key revision is removed; epoch replacement retires the old tree under existing root/lease protection.
+
+The plaintext page layout is deterministic given the old directory and covered operations, not independent
+of checkpoint history. Fresh nonces make newly encrypted stored bytes non-deterministic; unchanged pages
+reuse their exact original ciphertext without re-encryption. Neither changes canonical sealed bytes or answers.
 
 A single wide data entry gets its own oversized page. Directory pages must combine at least two children
 unless they are a collapsed root, even if two wide fences exceed the target; otherwise wide keys could prevent
@@ -242,10 +257,16 @@ a required indivisible buffer that cannot fit returns its typed allocation error
 before allocation, never split a key, silently drop an entry or repeatedly partition until it fits.
 
 **Lookup/integrity.** Resolve the table root from the checkpoint-bound revision descriptor (<=1 MiB metadata,
-accounted before retention). At each directory binary-search the last fence <= requested Key, or report absent
-from this checkpoint index when before the first fence. Read only that child, keeping the next fence as an
-exclusive upper bound. First compare actual stored length and BLAKE3 against the **parent's expected** page_hash;
-then authenticate/decrypt under the expected context before parsing any fence/key. Validate header, count,
+accounted before retention), including its root key_id. An omitted table needs no page read and means baseline
+last_change 0. At each verified directory binary-search the last fence <= requested Key. Before its first
+fence, no child/leaf is read: return no indexed revision, then consult baseline row visibility separately.
+If the root itself is a leaf, read/verify that root and search it. Otherwise read only the selected child,
+using its own key_id and keeping the next fence as an exclusive upper bound. First compare actual stored length and
+BLAKE3 against the **parent's expected** page_hash;
+then resolve the exact parent-named key_id and authenticate/decrypt under that context before parsing keys.
+A missing referenced ID/key returns `JournalKeyUnavailable { key_id, source }`; never try the active key,
+return baseline revision 0, or skip the page. Recovery likewise refuses when a required frame/checkpoint key
+is missing; a lazy lookup/query fails before using a page whose key cannot be resolved. Validate header, count,
 level, first fence, strict key ordering, range upper bound and exact byte consumption. A leaf is searched for
 the full Key; absence from the revision index means baseline last_change 0, not logical row absence. Overlay
 later journal revisions from the same cut. Wrong hash/context/AEAD, missing child or invalid structure refuses
@@ -310,7 +331,8 @@ its permitted frame version, key ID, first C and predecessor full record digest.
 descriptor excludes physical filenames/generations, closing lengths and terminal digests: inventory updates
 and fresh-inode copying must not change its hash or invalidate copied ciphertext. Its canonical JCS object is
 `{version:1,domain,segment,frame_version:2,key_id,first_c,predecessor}`: UUIDs are canonical lowercase text,
-first_c a string u64, predecessor a lowercase hash, key_id an opaque nonempty resolver ID. Hash its bytes with
+first_c a string u64, predecessor a lowercase hash, key_id a nonzero string u32 from the domain key registry. Hash
+its bytes with
 `BLAKE3("tessera-journal-segment-v1\0" || descriptor_bytes)`. ADR-0070 P6 owns durable header/inventory
 encoding and maps this fixed descriptor to physical generations/closed ranges.
 Let `context = domain_uuid[16] || segment_uuid[16] || segment_descriptor_hash[32]`; its hash is inventory-bound. The
@@ -340,16 +362,27 @@ probability about 2^-128 for a changed header/context. It is not a MAC or an aut
 XChaCha20-Poly1305 authenticates encrypted frame contents and context, and the full 256-bit record chain plus
 checkpoint/token commitments binds exact stored bytes. No protection against an authorized malicious writer
 who can rewrite all trusted roots is claimed. Header truncation does not truncate these cryptographic anchors.
+Active-tail rollback/truncation by a writer with file access, including enlarging P and recomputing the header
+check to make an acknowledged final frame look torn, is out of scope; these commitments are not a rollback
+guarantee (ADR-0070 D4's writer threat boundary).
 
 O1-A requires encryption: version 2, M=0, stored payload `nonce[24] || ciphertext || tag[16]`, encrypting
 `codec_metadata || codec_payload`. AEAD associated data is
 `"tessera-domain-aead-v1\0" || context || predecessor[32] || complete_header[68]`.
 The decrypted codec counts delimit metadata/payload; parse with finite bounds. Unknown versions or descriptor
 mismatch refuse; there is no plaintext publication profile or fallback. Fresh CSPRNG nonces must not repeat
-under a key; RNG/key-access failure refuses before append. **The client UUID and request number remain plaintext**
-in the header, as do sequence/length/routing metadata; O1-A as applied here accepts that metadata exposure.
-Rows, receipts, schemas and revision directory fences remain encrypted. The public truncated digest contains
-only a commitment to public header/context/chain bytes, not a plaintext row/key hash.
+under a key; RNG/key-access failure refuses before append.
+
+**Accepted metadata exposure — owner confirmation requested at acceptance:** every non-ciphertext frame field
+is public: magic, frame version, record kind byte (Txn/Abort), reserved byte, C, client UUID, request number,
+M, P, header digest, nonce, AEAD tag and full record digest. The public logical segment descriptor exposes
+version, domain UUID, segment UUID, frame_version, key_id, first_c and predecessor; its descriptor hash and
+inventory's physical generations/closed lengths/ciphertext commitments are public routing metadata too.
+Checkpoint/intent envelope key IDs, nonces/tags, stored lengths and ciphertext locators have the same exposure.
+O1-A encryption is decided; acceptance must explicitly confirm these disclosures, not infer prior owner
+approval of record-kind/client correlation. Rows, receipts, schemas, revision fences and page key IDs within
+encrypted parent/root descriptors stay encrypted. Public hashes commit ciphertext/context, not plaintext key
+values. The explicit field list supersedes revision 3's claim that this exposure was already owner-accepted.
 
 **Overhead derivation, not measurement.** For one collection/table, mode 0, no checks/mutations, empty receipt:
 Txn metadata `1+3*4=13`, group `16+4+8+1+4+4=37`, fixed frame 100, AEAD nonce/tag 40. The #911 probe's raw
@@ -361,22 +394,23 @@ as a Txn. A receipt adds R; a revision check repeats its Key plus 17; mode 1 add
 For N=100,000 unique u64 keys, each revision data entry is `9+8+1=18` bytes. A 12-byte page header and
 40-byte nonce/tag leave 4,044 entry bytes per 4 KiB stored target: 224 entries/page, hence 447 data pages.
 Final-pair balancing changes entry counts, not page count or bytes: **`18*N + 52*447 = 1,823,244`** encrypted
-bytes, including every page header, nonce and tag. Each directory entry is `9+32+4=45` bytes; at most 89 fit.
-Level 1 needs 6 pages for 447 entries: `45*447+52*6=20,427` bytes. The level-2 root has 6 entries:
-`45*6+52=322` bytes. Complete encrypted data-plus-directory index is **1,843,993 bytes**; there is no stored
-node_hash or omitted page-hash directory. Root descriptors/checkpoint/configuration costs are added below.
+bytes, including every page header, nonce and tag. Each directory entry is now `9+32+4+4=49` bytes,
+including child key_id; at most 82 fit. Level 1 needs 6 pages for 447 entries: `49*447+52*6=22,215` bytes.
+The level-2 root has 6 entries: `49*6+52=346` bytes. Complete encrypted data-plus-directory index is
+**1,845,805 bytes**. There is no stored node_hash or omitted page-hash directory/key-ID overhead.
+Root descriptors/checkpoint/key-registry costs are added below.
 
 Take registration at C=1, creation at C=2 (epoch 2), one table, then a first checkpoint bulk-filled from
 the row journal with no old retained roots. At T=100,000 one-row commits through C=100,002, row journal is
 56,300,000 bytes. At T=1,000 hundred-row commits through C=1,002, it is 37,490,000 bytes. In both cases index
 N=100,000 has the bytes above. Let Q
 be the exact JCS revision descriptor with epoch 2 and one table descriptor: table_id 1, root page_hash of the
-usual 71-character hash spelling, stored_length 322, level 2, entries 100000. Q is 208 and 206 bytes respectively.
-Thus stored journal+complete index+revision descriptor is **58,144,201** bytes / 35,800,000 raw for one-row
-commits: **about 1.62x**, leaving **13,455,799** bytes before reaching 2x. The 100-row case is **39,334,199** /
-35,800,000, about 1.10x, leaving **32,265,801** bytes. These are arithmetic, not measurements or release evidence.
+usual 71-character hash spelling, stored_length 346, key_id 1, level 2, entries 100000. Q is 221 and 219 bytes.
+Thus stored journal+complete index+revision descriptor is **58,146,026** bytes / 35,800,000 raw for one-row
+commits: **1.624191x**, leaving **13,453,974** bytes before reaching 2x. The 100-row case is **39,336,024** /
+35,800,000, **1.098772x**, leaving **32,263,976** bytes. These are arithmetic, not measurements or release evidence.
 
-All remaining costs S must fit that headroom: registration/creation frames and intents, catalog/key enrollment,
+All remaining costs S must fit that headroom: registration/creation frames and intents, catalog/key enrollment/registry,
 segment descriptors/inventories,
 checkpoint field envelopes/encryption, other checkpoint/outcome state, old retained roots/pages, transient
 checkpoint outputs and any additional locator metadata. No cost is silently excluded from #911/P15's full
@@ -452,11 +486,27 @@ Use XChaCha20-Poly1305 for every journal frame, revision/data-directory page, se
 maintenance intent, independent of sensitivity tags. Configure a protected, recoverable domain-key resolver;
 raw keys never live in repository metadata. Initialization durably binds its domain/key ID; startup must
 retrieve the matching 256-bit key or return `JournalKeyUnavailable`, never fall back to plaintext. J-E proves
-key recovery after coordinator loss, protected memory and missing/wrong-key refusal. New key IDs rotate only
-at a durable segment/checkpoint boundary; retain older keys while any live roots require them. This is durable
-recovery, unlike ADR-0071's intentionally ephemeral spill keys; temporary spill keeps its accepted protocol.
-Cost includes AEAD, enrollment/recovery/rotation, backup/key lifecycle and the explicit header metadata exposure
-in D3. These are implementation/conformance requirements under the decided policy, not a fresh owner ruling.
+key recovery after coordinator loss, protected memory and missing/wrong-key refusal. Rotate the active write
+key only at a durable segment/checkpoint boundary after its new ID binding is durable. Newly written frames,
+pages and checkpoint envelopes use that ID; reused pages are **never re-encrypted by rotation** and retain
+their original parent-named key_id. Mixed-key directories are valid: a K2-encrypted parent may name K1 children.
+J-E/Directory-integrity must rotate at K2 and successfully read a page reused from K1, including an unchanged
+K1 root beneath a K2 checkpoint. Removing K1 must produce the typed missing-key refusal, not a current-key try.
+
+Retain old keys **by ID** while any live data/directory page, frame/segment, checkpoint envelope, maintenance
+intent, prepared object or retained snapshot/export/pin references them. Key retirement is explicit maintenance:
+rewrite/compact the last referencing pages under the active key, durably publish their replacement roots,
+and let old roots/leases drain and P11 reclaim old pages and trim obsolete frames. A rewrite alone does not
+retire a key when an old cut still retains those bytes. Under the fenced writer and exclusive GC protocol,
+verify the complete live-root graph has no references to the ID, then persist retirement metadata before the
+resolver may retire its key material. Remaining references return `KeyStillReferenced`; unverifiable roots or
+missing keys refuse retirement rather than assume zero references. Never retire an active write key or reuse
+its ID. External unregistered backups require the operator's separate key-retention policy; retirement must
+not claim their continued recoverability. No automatic age-based key deletion is introduced.
+
+This durable recoverability differs from ADR-0071's ephemeral spill keys; temporary spill keeps its protocol.
+Costs include AEAD, key enrollment/registry/recovery/rotation and retained key material. O1-A is decided, but
+D3's enumerated metadata exposure still requests owner confirmation at ADR acceptance.
 
 ### O2-A — Mode 0 row commits, optional mode 1
 
@@ -468,7 +518,7 @@ J3/J4/P3–P4 test independent-key concurrency, same-key conflict and whole-vers
 ### O3-A — Whole-epoch revisions with quotas
 
 Keep every changed key's revision/tombstone for the whole epoch, with finite storage quotas and no implicit
-expiry. J-R/P7 and J-G/P11 must prove checkpoint/trim/restart equivalence and `RevisionCapacityExceeded` before
+expiry. J-R1/J-R2/P7 and J-G/P11 must prove checkpoint/trim/restart equivalence and `RevisionCapacityExceeded` before
 unsafe publication. Budget option B replaces the costly node format with encrypted sorted pages and a bound
 directory; D3 includes their bytes. The owner changed the representation, **not** the <=2 budget or revision
 semantics. Remaining costs include retained old pages, checkpoint copying, quota refusals and full lifetime
@@ -490,7 +540,8 @@ are unchanged; ADR-0070 carries the minimal framing/P2 amendment note authorized
 The owner budget for `committed` commits up to 100 rows remains p50 <=2 ms, p99 <=10 ms, >=500 commits/s,
 flat cost through 100,000 commits and <=2 times raw row bytes staged, including journal, on reference local storage.
 **Consequence:** budget option B derives about 1.62x for the specified unique one-row encrypted workload,
-including the sorted index and its complete directory. It supersedes the rejected node-format failure;
+including the sorted index, complete directory and per-reference key IDs. It supersedes the rejected node-format
+failure;
 it does not replace P15's full-cost test. Receipts/checks/wide keys, underfilled pages, held old roots and
 maintenance consume the stated headroom. No profile is advertised budget-compliant without that evidence.
 
@@ -515,7 +566,8 @@ Each implementation gate first fails before its code and passes afterward; no ru
 | Concurrency | Different-key mode-0 commits both succeed; same-key checks one succeeds; mode-1 conflict explicit |
 | Replacement | Import/set_ref/same-hash swap/forget-recreate invalidate old key revisions; stale preparation refuses |
 | Revision lifetime | ABA checks survive page split/merge/copy and checkpoint/trim/restart; quota refusal |
-| Directory integrity | Ciphertext/length/fence/context/AEAD swaps refuse before use; wide-fence tree height reduces |
+| Directory integrity | Rotate at K2; reused K1 page/root reads; missing K1 refuses; tampered IDs/hashes/AEAD fail |
+| Key retirement | Live pages/frames/old cuts keep keys; rewrite/compact plus guarded reclaim permits retirement |
 | Tail | ACKed final frame M/P flips and bad header digests refuse before EOF classification |
 | Tail truncation | Check every available known header byte/digest prefix; zero/garbage tails refuse |
 | Publication | Atomic rows/receipt; duplicate/aborted IDs refuse; registration/restart bootstrap |
@@ -523,9 +575,9 @@ Each implementation gate first fails before its code and passes afterward; no ru
 | Resources | Oversize typed refusal/sealed-object route; collision/quota/spill oracle; P15 full budget verdict |
 
 Every row below is a reviewed commit <=400 changed lines, including tests/docs. Propose **P2a/P2b/P2c**
-for J1/J2/J3 as separate prerequisites of P2's own capped framing work in the PR body. J1–J6, J-E and J-R
+for J1/J2/J3 as separate prerequisites of P2's own capped framing work in the PR body. J1–J6, J-E and J-R1/J-R2
 are private codec/publication/recovery/checkpoint work within ADR-0070's P1–P7 single-PR landing unit.
-J6 completes its P6 integration **before** J-R's P7 integration. J7 onward is later P9–P16 work, not part of
+J6 completes its P6 integration **before** J-R2's P7 integration. J7 onward is later P9–P16 work, not part of
 that landing claim. Decided O1-A/O2-A/O3-A conformance gates release; no incomplete layout-4 path ships.
 
 | Step | Change | Dependencies | ADR-0070 hand-off | Cap |
@@ -534,18 +586,25 @@ that landing claim. Decided O1-A/O2-A/O3-A conformance gates release; no incompl
 | J2 | Scalar/key bytes, byte ordering and bounded cross-arch fixtures | J1 | P2b -> P2 | 400 |
 | J3 | Operation/check/receipt codec and exact mutations | J2; #780/#781; decided O2-A | P2c -> P2–P3 | 400 |
 | J4 | Key epochs/CAS, registration/internal IDs and concurrency | J3; P3; decided O2-A/O3-A | P4 | 400 |
-| J-E | Domain-key/envelope integration and corruption fixtures | J3; decided O1-A | P6 prerequisite | 400 |
+| J-E | Per-ID keys; K2/K1 reuse, missing-key and retirement fixtures | J3; decided O1-A | P6 prerequisite | 400 |
 | J5 | Prepared catalog/reservation integration; no public source adapter | J4; ADR-0071 S1–S7 | P5 | 400 |
 | J6 | Replay/header/tail/EIO/registration/duplicate-ID integration | J5; J-E; P6 machinery | P6 | 400 |
-| J-R | Sorted pages/directory, checkpoint/suffix/quota | J6; decided O3-A | P7 | 400 |
-| J7 | Immutable source adapter, pinned sealed-plus-C mapping/lifetimes | J-R; P8; #910 | P9 | 350 |
+| J-R1 | Page/directory codec, per-reference key IDs and verified lookup | J6; decided O3-A | P7 prerequisite | 400 |
+| J-R2 | Rebuild/splits, reuse/rotation, checkpoint/suffix/quota integration | J-R1; P7 machinery | P7 | 400 |
+| J7 | Immutable source adapter, pinned sealed-plus-C mapping/lifetimes | J-R2; P8; #910 | P9 | 350 |
 | J8 | Canonical #781 flush, representation CAS and later suffix | J7; #781; P7 | P10 | 400 |
-| J-G | Revision-aware guarded trim/old-root reclamation fixtures | J8; J-R; P11 machinery | P11 | 400 |
+| J-G | Revision-aware guarded trim/old-root reclamation fixtures | J8; J-R2; P11 machinery | P11 | 400 |
 | J9 | Independent-process/cut/recovery/receipt conformance | J-G; P12–P13; ADR-0071 S12 | P14 | 400 |
 | J10 | Full byte/latency/index/replay/growth proof and public contract | J9; #911 | P15–P16 | 350 |
 
-J-E implements decided O1-A, including durable recovery/rotation and metadata-exposure tests. P6 owns segment/inventory
-bytes; J6 integrates its machinery. P7 owns checkpoint bytes, with J-R adding decided revision-page roots after
-replay works. J7 exposes P9 sources only after P8. J8 owns the P10 flush integration; J-G alone integrates
+J-E implements decided O1-A with per-ID recovery/retirement and K2-read-reused-K1 tests; exposure awaits acceptance.
+P6 owns segment/inventory
+bytes; J6 integrates its machinery. P7 owns checkpoint bytes; J-R2 adds revision roots after J-R1 page/lookup
+verification and J6 replay. J7 exposes P9 sources only after P8. J8 owns the P10 flush integration; J-G alone
+integrates
 P11 revision-aware reclamation after both P7 and P10. Later P12–P14 conformance still gates query release.
 P2 framing fixtures can use opaque codec vectors; no codec or physical segment format is invented by them.
+
+J-E tests key selection/rotation/retirement with opaque envelope/reference fixtures; J-R1/J-R2 then exercise
+the real page codec, lookup and checkpoint reuse end to end. This keeps J-E independent of its later page
+integration prerequisites while requiring rotate-at-K2/read-reused-K1 in both conformance layers.

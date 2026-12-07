@@ -215,14 +215,20 @@ A record frame binds format version, domain ID, segment ID, C, previous-record d
 record kind (transaction or abort), canonical metadata length, payload length and a BLAKE3 digest of
 header/metadata/payload.
 
-**Amended by ADR-0072 (2026-12-07, owner decision).**
+**Amended by ADR-0072 (2026-12-07; framing proposal).**
 [ADR-0072 D3](0072-commit-log-journal.md#d3--proposed-adr-0070-p2-amendment-framing-bounds-and-byte-budget)
 specifies the proposed compact P2 framing: domain/segment UUIDs are segment-descriptor and AEAD/header-digest
 context, not repeated frame fields; the predecessor full record digest is folded into that context. M/P are
 u32; a 16-byte header digest detects random corruption before length/EOF decisions. The full 256-bit record
-chain, checkpoint/token commitments and XChaCha20-Poly1305 still provide cryptographic integrity. Client UUID
-and request number remain public routing metadata. P2 must implement/test this hand-off before layout-4 release.
-ADR-0072 remains Proposed pending review; this note records the owner's selected amendment scope.
+chain, checkpoint/token commitments and XChaCha20-Poly1305 still provide cryptographic integrity.
+**Accepted metadata exposure — owner confirmation requested at acceptance:** plaintext frame fields are magic,
+version, record kind (Txn/Abort), reserved byte, C, client UUID, request number, M/P, header digest, nonce/tag
+and full record digest. Public descriptor fields are version, domain/segment UUIDs, frame_version, key_id,
+first_c and predecessor, plus descriptor hashes/inventory physical generations, closed lengths and ciphertext
+commitments. Checkpoint/intent envelope key IDs, nonces/tags, stored lengths and ciphertext locators are also
+public routing metadata. P2 must implement/test this hand-off before layout-4 release. ADR-0072 remains
+Proposed: framing selection is owner-decided; this exposure list is a request for acceptance confirmation,
+not an assertion that the owner already approved record-kind/client correlation.
 
 Metadata declares complete collection coverage. Validate lengths against declared resource limits before allocation.
 Record order is contiguous and hash chained; payload schemas and per-source born digests are checked before use. This
