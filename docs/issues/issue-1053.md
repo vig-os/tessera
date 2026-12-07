@@ -1,19 +1,19 @@
 ---
 type: issue
-state: open
+state: closed
 created: 2026-11-30T20:49:50Z
-updated: 2026-11-30T20:56:09Z
+updated: 2026-12-06T21:11:43Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/1053
-comments: 0
+comments: 1
 labels: bug, area:ci
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-01T18:35:26.359Z
+synced: 2026-12-07T10:59:28.486Z
 ---
 
 # [Issue 1053]: [fix(nix): aarch64-darwin flake build fails — hdf5-metno-sys build.rs:630 cannot locate HDF5](https://github.com/vig-os/tessera/issues/1053)
@@ -98,4 +98,12 @@ by the release binaries.
   pkg-config path, not only the crane sandbox.
 
 Refs: #838
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 6, 2026 at 09:11 PM_
+
+Fixed by #1055 (merged to dev): on Darwin the flake sets `HDF5_DIR` to a joined hdf5 + hdf5.dev root for every derivation that links HDF5, and leaves it out of the lean (no-HDF5) build. The new `nix-darwin.yml` workflow proves it on aarch64-darwin: run 47597374421 built the package, entered the dev shell, and confirmed with otool that `tessera` links libhdf5 from /nix/store. The Mac build check requested earlier (correlation `tessera-1053-darwin-verify-2026-11-30`) is no longer needed. It will ship in the next alpha. Follow-ups: #1095 (darwin CI cache, darwin tests).
 

@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-21T02:13:13Z
-updated: 2026-11-21T21:23:30Z
+updated: 2026-12-07T00:11:10Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/944
-comments: 1
+comments: 2
 labels: feature, area:io, adr
 assignees: none
 milestone: none
 projects: none
 parent: none
-children: none
-synced: 2026-11-22T09:19:44.802Z
+children: 1098, 1099, 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1128, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1148, 1149
+synced: 2026-12-07T10:59:58.462Z
 ---
 
 # [Issue 944]: [feat(io): one provider for a keyed collection — statement snapshot, the visibility rule for deltas, declared semantics for combined graph, vector and relational queries (extends ADR-0062)](https://github.com/vig-os/tessera/issues/944)
@@ -106,5 +106,84 @@ Acceptance to add:
 - [ ] Derived caches (text, vector, graph) either correct for the extra delta's keys or refuse; by the visibility rule of this issue (gap 3) they never return a row the extra delta overwrites or deletes.
 
 Open: a size bound for the extra delta, since it is held in memory.
+
+
+---
+
+# [Comment #2]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 12:11 AM_
+
+## Implementation plan index (ADR-0069 / 0070 / 0071)
+
+Filed one sub-issue per plan step. 19 + 16 + 17 = 52 steps.
+Each issue body carries the per-step budget, resolved depends-on, and acceptance proof — read the ADR before implementing. Parent: this issue.
+
+### ADR-0069 — Keyed collection provider
+
+| Step | Issue | Depends on |
+|---|---|---|
+| 1 | #1098 | ADR-0067 layout 2 |
+| 2 | #1099 | #1098 |
+| 3 | #1100 | #1099 |
+| 4 | #1101 | #1099, #1100; #1124 |
+| 5 | #1102 | #1101; #1125 |
+| 6 | #1103 | #1101; #780; #781 |
+| 7 | #1104 | #1102, #1103 |
+| 8 | #1105 | #1104 |
+| 9 | #1106 | #1105; #903 |
+| 10 | #1107 | #1105; #1133, #1134, #1135, #1136 |
+| 11 | #1108 | #1107; #1140; #1145 |
+| 12 | #1109 | #1106; #1108 |
+| 13 | #1110 | #1109; #1142; #768; #769 |
+| 14 | #1111 | #1109; #1143; #775 |
+| 15 | #1112 | #1109; #1141; #776 |
+| 16 | #1113 | #1110, #1111, #1112 |
+| 17 | #1114 | #1110, #1111, #1112, #1113; #1146 |
+| 18 | #1115 | #1114; #1130, #1131; #1147, #1148 |
+| 19 | #1116 | #1115; #1132; #1149 |
+
+### ADR-0070 — Global atomic query cuts
+
+| Step | Issue | Depends on |
+|---|---|---|
+| P1 | #1117 | #1098, #1099, #1100 |
+| P2 | #1118 | #1117; #905 encoding |
+| P3 | #1119 | #1118; ADR-0067 CAS |
+| P4 | #1120 | #1119; #905 |
+| P5 | #1121 | #1120; #1133, #1134, #1135, #1136, #1137, #1138, #1139 |
+| P6 | #1122 | #1120, #1121 |
+| P7 | #1123 | #1122 |
+| P8 | #1124 | #1121, #1122, #1123 |
+| P9 | #1125 | #1124; #910; #1133, #1134, #1135, #1136 |
+| P10 | #1126 | #1125; #781 |
+| P11 | #1127 | #1123; #1126 |
+| P12 | #1128 | #1124, #1125, #1126, #1127 |
+| P13 | #1129 | #1123; #1128 |
+| P14 | #1130 | #1128, #1129; #1144 |
+| P15 | #1131 | #1130; #905/#911 |
+| P16 | #1132 | #1130, #1131 |
+
+### ADR-0071 — Query memory and verified spill
+
+| Step | Issue | Depends on |
+|---|---|---|
+| S1 | #1133 | ADR-0062 scan budgets |
+| S2 | #1134 | #1133 |
+| S3 | #1135 | #1134 |
+| S4 | #1136 | #1134, #1135 |
+| S5 | #1137 | #1136 |
+| S6 | #1138 | #1137 |
+| S7 | #1139 | #1135; #1137, #1138 |
+| S8 | #1140 | #1138, #1139; #1103, #1104, #1105 |
+| S9 | #1141 | #1140; #776 |
+| S10 | #1142 | #1140; #769 |
+| S11 | #1143 | #1140; #775 |
+| S12 | #1144 | #1138, #1139; #1124, #1125 |
+| S13 | #1145 | #1138, #1139, #1140; #1107 |
+| S14 | #1146 | #1141, #1142, #1143, #1144, #1145 |
+| S15 | #1147 | #1139; #1146 |
+| S16 | #1148 | #1147 |
+| S17 | #1149 | #1147, #1148 |
 
 

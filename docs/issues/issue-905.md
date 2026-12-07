@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-18T20:04:30Z
-updated: 2026-11-21T21:23:29Z
+updated: 2026-12-01T03:43:59Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/905
-comments: 6
+comments: 7
 labels: feature, area:io, adr
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-22T09:19:45.834Z
+synced: 2026-12-07T11:00:01.750Z
 ---
 
 # [Issue 905]: [feat(io): a commit log for small keyed commits — append as the commit point, replay on open, flush into a #781 delta](https://github.com/vig-os/tessera/issues/905)
@@ -1001,5 +1001,41 @@ Acceptance to add:
 - [ ] Two commits with the same precondition on one key: exactly one succeeds, the other gets the typed error, in either order.
 
 Not asked here: transactions that span groups, or more than one writer per group (#288).
+
+
+---
+
+# [Comment #7]() by [gerchowl]()
+
+_Posted on December 1, 2026 at 03:43 AM_
+
+From kit ADR 0024 (one typed vector model at two scales, proposed): https://github.com/nerdmachines/kit/pull/510. Status: **pending**. These are incremental requests on top of this issue's existing scope; nothing here reopens it.
+
+## For tessera#905 (log replay, commit record — pending)
+
+The kit's converged ADR 0024 § 3.2a reads a pinned
+`(sealed_current_manifest_hash, log_watermark)` — **never a bare base
+hash** — with **authorisation checked at admission** (data-engine §5
+"one version per read; pin its authorisation at admission"). The kit's
+request is:
+
+- **Replay, sealed current and session watermark.** On open, tessera
+  replays the committed-ops log over the sealed current (base + all
+  sealed deltas); a reader pins the sealed current's manifest_hash and
+  a session-local log watermark at admission, and the pin stays valid
+  for the session.
+- **One durable commit record per commit** holding the row changes + the
+  Receipt (data-engine §5, pending kit#97 / OQ14). A `committed`
+  collection acknowledges only after the sync.
+- **At-least-once replay is idempotent.** Content-addressed derivations
+  (import, promote, reingest, export) at the same idempotency key write
+  the same derived row at the same `built_from`; a replay never
+  duplicates the artifact.
+
+The overlay-owner question ("tessera's reader or the embedding
+application?") is unchanged — the kit's SoA working set is a shim on
+option 1 or an owner on option 2 — and this request does not reopen it.
+
+
 
 

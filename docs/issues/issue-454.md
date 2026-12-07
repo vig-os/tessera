@@ -1,19 +1,19 @@
 ---
 type: issue
-state: open
+state: closed
 created: 2026-09-28T20:04:22Z
-updated: 2026-09-29T06:53:11Z
+updated: 2026-12-07T00:40:22Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/454
-comments: 0
+comments: 1
 labels: none
 assignees: none
 milestone: 0.1.0-beta
 projects: none
 parent: none
 children: none
-synced: 2026-09-29T07:52:31.673Z
+synced: 2026-12-07T11:00:07.155Z
 ---
 
 # [Issue 454]: [retro-gate the vendor decoders behind cargo features (ADR-0057 Phase 1)](https://github.com/vig-os/tessera/issues/454)
@@ -31,3 +31,11 @@ What is left:
 Why it is worth doing: ADR-0057 §5's third and load-bearing reason for gating is that a feature-gated decoder makes *which decoders could have produced this artifact* a build-time fact. That is true for the generic lanes today and not yet for the vendor ones.
 
 The mechanism is already proven by #386 — this is the same change, applied to the expensive decoders.
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 12:40 AM_
+
+Shipped in v0.1.0-alpha.9: `cargo install tessera-cli` now builds without HDF5/DICOM by default (enable `dicom`, `hdf5` or `full`). Release binaries and the flake `tessera` package still include every decoder. For consumers benching tessera (dogplet-histo): please report build time and binary size for the lean build, and any decoder you expected but didn't get, on this issue or a new one.
+
