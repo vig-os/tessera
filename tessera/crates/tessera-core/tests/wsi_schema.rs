@@ -125,6 +125,13 @@ fn registered_wsi_metadata_tiers() {
     assert!(schema.field("vendor_free_text").is_none());
     assert_eq!(registry.missing_recommended(&slide()).len(), 3);
     let mut m = slide();
-    m.metadata.insert("objective_power".into(), json!("forty"));
-    assert!(registry.validate(&m).is_err());
+    for (key, value) in [
+        ("scanner_manufacturer", json!("maker")),
+        ("scanner_model", json!("model")),
+        ("objective_power", json!(40)),
+    ] {
+        m.metadata.insert(key.into(), value);
+    }
+    registry.validate(&m).unwrap();
+    assert!(registry.missing_recommended(&m).is_empty());
 }
