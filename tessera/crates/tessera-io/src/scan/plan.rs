@@ -9,12 +9,28 @@ use crate::LogicalTableView;
 ///
 /// The product is implicit in the view used to plan. Row offsets are block-local,
 /// half-open, and aligned to the 65,536-row grid except for the block's final end.
+/// Non-exhaustive for future product identity (ADR-0062 §6); use [`Self::new`].
+/// ```compile_fail
+/// let _ = tessera_io::scan::ScanUnit { block: "events".into(), rows: 0..1 };
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ScanUnit {
     /// Manifest block name, in logical table order.
     pub block: String,
     /// Block-local rows, covering at most one configured window.
     pub rows: Range<u64>,
+}
+
+impl ScanUnit {
+    /// Describe a block-local run. Planning supplies ordered, window-aligned ranges;
+    /// this constructor records the caller's range without reading or validating payloads.
+    pub fn new(block: impl Into<String>, rows: Range<u64>) -> Self {
+        Self {
+            block: block.into(),
+            rows,
+        }
+    }
 }
 
 /// Ordered work and contiguous partition assignments, derived only from manifest metadata.
@@ -64,15 +80,11 @@ impl LogicalTableView {
             });
         }
         let mut units = Vec::new();
-        for (index, block) in self.block_names().iter().enumerate() {
-            let rows = self.block_rows(index).unwrap();
+        for (block, rows) in self.blocks_with_rows() {
             let mut start = 0;
             while start < rows {
                 let end = start + (rows - start).min(window as u64);
-                units.push(ScanUnit {
-                    block: block.clone(),
-                    rows: start..end,
-                });
+                units.push(ScanUnit::new(block, start..end));
                 start = end;
             }
         }

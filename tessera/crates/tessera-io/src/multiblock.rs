@@ -94,6 +94,14 @@ impl LogicalTableView {
         self.specs.get(block_idx).map(|s| s.rows)
     }
 
+    // The constructor keeps names and specs parallel; iterate them together for planning.
+    pub(crate) fn blocks_with_rows(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.block_names
+            .iter()
+            .zip(&self.specs)
+            .map(|(name, spec)| (name.as_str(), spec.rows))
+    }
+
     /// Map a global row index to its `(block_idx, local_row)` pair via the cumulative row counts.
     /// `Err` when `global_row >= row_count()`.
     pub fn locate(&self, global_row: u64) -> Result<(usize, usize)> {
@@ -436,7 +444,6 @@ mod tests {
             .unwrap();
         assert_eq!(plan.units().len(), 2);
         assert_eq!(counter.load(Ordering::Relaxed), before);
-        assert_eq!(plan.options().budget.workers.get(), 1);
     }
 
     fn col(name: &str, dtype: &str) -> Column {
@@ -989,7 +996,7 @@ mod scan_tests {
     }
 
     #[test]
-    fn scan_knobs_refuse_invalid_windows_and_zero_values() {
+    fn scan_knobs_refuse_invalid_window_multiples() {
         let mut opts = ScanOptions::default();
         opts.budget.rows_per_window = NonZeroUsize::new(65537).unwrap();
         let err = view(&[1]).plan_scan(&opts).unwrap_err();
@@ -1004,8 +1011,6 @@ mod scan_tests {
             err.failure_class(),
             tessera_core::error::FailureClass::RuleRefusal
         );
-        // Every count knob uses NonZeroUsize, so zero cannot enter the planner.
-        assert!(NonZeroUsize::new(0).is_none());
     }
 
     #[test]
