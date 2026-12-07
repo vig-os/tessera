@@ -329,7 +329,8 @@ Dtype and channel count are constant across levels. Required metadata `sample_mo
 (`uint8`, three channels named `R,G,B`), `gray` (`uint8` or `uint16`, one named channel), or `multichannel`
 (`uint8` or `uint16`, distinct non-empty channel names matching c). No colour interpretation is inferred.
 
-A `derived_from` source edge needs a non-empty lineage reference and canonical lowercase `blake3:` seal pin.
+The required `derived_from` source edge expresses the product's derived role; no separate role field exists.
+The edge needs a non-empty lineage reference and canonical lowercase `blake3:` seal pin.
 Generation config requires non-empty object, array or string entries `ingest_decoder`, `upstream_conversion`
 and `level_mapping`; numeric and boolean placeholders fail validation. These are structural requirements:
 parent blob verification and conversion-fact validation belong to #1078. No OME-Zarr ingest route is added here.

@@ -1,0 +1,15 @@
+{
+  "samples": [
+    ["gray", ["A", "B"], "level 0 model channels is 2, expected 1"],
+    ["multichannel", ["A"], "level 0 channel_names count is 1, expected 2"],
+    ["multichannel", ["A", "A"], "channel_names [String(\"A\"), String(\"A\")] must be distinct non-empty strings"],
+    ["multichannel", ["A", " "], "channel_names [String(\"A\"), String(\" \")] must be distinct non-empty strings"]
+  ],
+  "levels": [
+    ["/blocks/1/spec/world_frame/affine/10", 0, 1, "invalid spatial binding: affine must be finite and non-degenerate"],
+    ["/blocks/1/spec/world_frame/affine/4", 0.125, 1, "downsample factors must be finite and >= 1"],
+    ["/blocks/2/spec/world_frame/affine/4", 0.5, 2, "factors must not decrease and at least one must increase"],
+    ["/blocks/1/spec/shape/0", 10, 1, "dimensions cannot grow; non-spatial extents must stay constant"],
+    ["/blocks/1/spec/world_frame/affine", [0, 0.5, 0, 4, 0.25, 0, 0, 2, 0, 0, -1, 0], 1, "factors must not decrease and at least one must increase"]
+  ]
+}

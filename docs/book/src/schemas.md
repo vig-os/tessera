@@ -118,18 +118,10 @@ ability to seal.
 
 ### Whole-slide pyramid schema (ADR-0068)
 
-Built-in `wsi` version `1.0.0` describes the slide pyramid only. It requires contiguous array blocks
-`image/0` through `image/(N-1)`, C-order `[y,x,c]`, positive extents and explicit `spatial_axes = ["y","x"]`.
-Each level stores a slide-local `um` / `LPS` / `scanner` world frame; readers use `ResolvedLevelGeometry`
-with those stored frames, including anisotropic factors and source translations, rather than assuming `2^k`.
-Dtype and channel count are constant across levels. Required metadata `sample_model` selects `rgb`
-(`uint8`, three channels named `R,G,B`), `gray` (`uint8` or `uint16`, one named channel), or `multichannel`
-(`uint8` or `uint16`, distinct non-empty channel names matching c). No colour interpretation is inferred.
+Built-in `wsi` 1.0.0 describes slide pyramids with explicit channel identities, stored physical geometry,
+scanner metadata tiers and conversion provenance. Cells, polygons and embeddings use consumer schemas.
+See the [normative WSI contract][wsi-contract]
+for sample formats, level constraints and required recipe entries. Source checks are structural here;
+parent verification and conversion facts belong to step 7 (#1078). No OME-Zarr ingest route is added here.
 
-A `derived_from` source edge needs a non-empty lineage reference and canonical lowercase `blake3:` seal pin.
-Generation config requires non-empty object, array or string entries `ingest_decoder`, `upstream_conversion`
-and `level_mapping`; numeric and boolean placeholders fail validation. These are structural requirements:
-parent blob verification and conversion-fact validation belong to #1078. No OME-Zarr ingest route is added here.
-Scanner metadata tiers and recommendations appear in the generated reference; unknown vendor fields remain
-unclassified, without a public declaration. Cells, polygons and embeddings belong to consumer schemas.
-The deliberate new `wsi` digest golden pins serialized schema identity; existing schema and corpus pins stay unchanged.
+[wsi-contract]: https://github.com/vig-os/tessera/blob/dev/tessera/docs/SPEC.md#whole-slide-pyramid-schema-adr-0068

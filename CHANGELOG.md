@@ -9,11 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Built-in `wsi` 1.0.0 slide-pyramid schema with sample models, scanner metadata tiers, pinned source-edge
-  structure and required decoder, conversion and level-mapping recipe entries (ADR-0068, #1068).
-
 - Optional `pyramid` schema key and `PyramidContract` / `SampleModel` exports declare planar pyramid,
   sample, source-edge structure and recipe constraints; refusals return `Error::PyramidContract` (#1068).
+  Built-in `wsi` 1.0.0 applies these to slide pyramids, with scanner metadata tiers and required decoder,
+  conversion and level-mapping recipe entries (ADR-0068).
 - Repository GC read leases retain snapshot objects across tasks and processes; busy GC and admission refuse explicitly.
 
 ### Changed

@@ -838,7 +838,9 @@ fn imaging_base(with: Vec<FieldSpec>) -> Vec<FieldSpec> {
     fields
 }
 
-/// Slide-pyramid schema data (ADR-0068 §1); conversion facts and parent resolution belong to #1078.
+/// Slide-pyramid schema data (ADR-0068 §1). The required `derived_from` source edge expresses
+/// the derived role; there is no separate role field. Parent verification and conversion facts
+/// belong to step 7 (#1078).
 fn wsi_schema() -> ProductSchema {
     ProductSchema {
         fields: vec![
