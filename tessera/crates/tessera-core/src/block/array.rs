@@ -41,6 +41,11 @@ pub struct ArraySpec {
     /// instance of the general `(transform, unit, frame)` descriptor (ADR-0032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world_frame: Option<WorldFrame>,
+    /// Names binding affine index columns in order (ADR-0068): two planar axes or three volume
+    /// axes. Planar coordinates use a zero third index; column 2 is a perpendicular unit normal,
+    /// not thickness. Absent preserves the trailing-three-axis convention (up to three at low rank).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial_axes: Option<Vec<String>>,
     /// ADR-0032 per-**axis** referenced-coordinate descriptors (length == rank when present): how each
     /// axis *index* maps to a physical coordinate — e.g. a dynamic series' time axis carrying
     /// [`Referenced::time_regular`]/[`Referenced::time_irregular`], a non-uniform energy axis carrying a
@@ -85,7 +90,7 @@ impl WorldFrame {
     }
 
     /// The voxel→world affine for multiscale pyramid **level `level`** (a `2^level` downsample),
-    /// **derived** from the base (level-0) affine — never stored per-level (ADR-0030 §3, SSoT; the
+    /// **derived** from the base (level-0) affine, then stored per-level (ADR-0030 §3, ADR-0068; the
     /// OME-Zarr per-level `coordinateTransformations`). A level-`L` voxel spans `2^L` base voxels and its
     /// centre sits at that block's centroid, so the rotation/scale columns scale by `2^L` and the origin
     /// shifts by `R · ((2^L − 1)/2)` along each axis. Level 0 returns the base frame unchanged.
@@ -147,6 +152,117 @@ impl WorldFrame {
     }
 }
 
+/// Resolved geometry borrowed from one stored pyramid level (ADR-0068 §2).
+/// Derived values are read-time results; they are never serialized into the manifest.
+#[derive(Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ResolvedLevelGeometry<'a> {
+    /// The exact stored frame, including the source translation.
+    pub world_frame: &'a WorldFrame,
+    /// Storage-axis positions in affine-column order; excludes the planar normal and channels.
+    pub spatial_axes: Vec<usize>,
+    /// Column-norm spacing ratios to level 0, in bound spatial-axis order.
+    pub downsample_factors: Vec<f64>,
+}
+
+/// Resolve a non-empty, numerically ordered sequence of spatially referenced level specs.
+///
+/// Every level uses its stored frame, for generated and imported pyramids alike. Factors may be
+/// fractional and anisotropic; neither dimensions nor level numbers determine transforms. Frames
+/// must be finite and invertible, with matching convention, unit, space, axes and binding. Spatial
+/// dimensions cannot grow; non-spatial dimensions stay constant. Factors must be finite, >= 1,
+/// non-decreasing per bound axis, with at least one strict increase at every successive level.
+/// Computed column norms and determinant must be finite and non-zero in f64 arithmetic.
+/// Translations and orientations are preserved, without a crop-origin or centroid adjustment.
+///
+/// Returns [`crate::Error::LevelGeometry`] with the offending zero-based level and reason for any
+/// invalid sequence (level 0 for an empty sequence). This does not group blocks or validate a
+/// product schema; callers supply level order. [`WorldFrame::at_level`] remains a generated-volume
+/// construction helper, and the generated-only OME-Zarr exporter is unchanged (#583).
+pub fn resolve_level_geometry(
+    levels: &[ArraySpec],
+) -> crate::Result<Vec<ResolvedLevelGeometry<'_>>> {
+    let bad = |level, reason: &str| crate::Error::LevelGeometry {
+        level,
+        reason: reason.into(),
+    };
+    let base = levels
+        .first()
+        .ok_or_else(|| bad(0, "at least one level is required"))?;
+    let mut resolved: Vec<ResolvedLevelGeometry<'_>> = Vec::with_capacity(levels.len());
+    for (level, spec) in levels.iter().enumerate() {
+        spec.validate()
+            .map_err(|error| bad(level, &error.to_string()))?;
+        let axes = spec
+            .spatial_axis_indices()
+            .map_err(|error| bad(level, &error.to_string()))?;
+        let wf = spec
+            .world_frame
+            .as_ref()
+            .ok_or_else(|| bad(level, "world_frame is required"))?;
+        let spacing = wf.spacing();
+        let a = &wf.affine;
+        let determinant = a[0] * (a[5] * a[10] - a[6] * a[9]) - a[1] * (a[4] * a[10] - a[6] * a[8])
+            + a[2] * (a[4] * a[9] - a[5] * a[8]);
+        if !a.iter().all(|v| v.is_finite())
+            || !spacing.iter().all(|s| s.is_finite() && *s > 0.0)
+            || !determinant.is_finite()
+            || determinant == 0.0
+            || axes.is_empty()
+            || spec.shape.contains(&0)
+        {
+            return Err(bad(
+                level,
+                "positive dimensions and finite, invertible geometry are required",
+            ));
+        }
+        if spec.axes != base.axes || spec.spatial_axes != base.spatial_axes {
+            return Err(bad(level, "axes and spatial binding must match level 0"));
+        }
+        let base_frame = resolved.first().map_or(wf, |geometry| geometry.world_frame);
+        if wf.convention != base_frame.convention
+            || wf.unit != base_frame.unit
+            || wf.space != base_frame.space
+        {
+            return Err(bad(level, "convention, unit and space must match level 0"));
+        }
+        let base_spacing = base_frame.spacing();
+        let factors: Vec<_> = (0..axes.len())
+            .map(|c| spacing[c] / base_spacing[c])
+            .collect();
+        if !factors.iter().all(|f| f.is_finite() && *f >= 1.0) {
+            return Err(bad(level, "downsample factors must be finite and >= 1"));
+        }
+        if let Some(previous) = resolved.last() {
+            let pairs: Vec<_> = factors.iter().zip(&previous.downsample_factors).collect();
+            if pairs.iter().any(|(now, before)| now < before)
+                || !pairs.iter().any(|(now, before)| now > before)
+            {
+                return Err(bad(
+                    level,
+                    "factors must not decrease and at least one must increase",
+                ));
+            }
+            for (axis, (&now, &before)) in
+                spec.shape.iter().zip(&levels[level - 1].shape).enumerate()
+            {
+                if now > before || (!axes.contains(&axis) && now != before) {
+                    return Err(bad(
+                        level,
+                        "dimensions cannot grow; non-spatial extents must stay constant",
+                    ));
+                }
+            }
+        }
+        resolved.push(ResolvedLevelGeometry {
+            world_frame: wf,
+            spatial_axes: axes,
+            downsample_factors: factors,
+        });
+    }
+    Ok(resolved)
+}
+
 /// Default axis names for a given rank: 3-D → `[z,y,x]`, 2-D → `[y,x]`, else `[dim0,dim1,…]`.
 pub fn default_axes(rank: usize) -> Vec<String> {
     match rank {
@@ -174,6 +290,7 @@ impl ArraySpec {
             rescale_slope: None,
             rescale_intercept: None,
             world_frame: None,
+            spatial_axes: None,
             axis_referencing: None,
         }
     }
@@ -232,9 +349,100 @@ impl ArraySpec {
 
     /// The unified **spatial** descriptor (ADR-0032): the `affine_nd` voxel→world frame projected into
     /// the one descriptor type. `None` when the array is in index space (no `world_frame`). Derived from
-    /// `world_frame` — never stored twice.
+    /// `world_frame` — never stored twice. This low-level descriptor consumes three affine-column
+    /// indices, including the zero planar completion; use [`Self::index_to_world`] for storage indices.
     pub fn spatial_referencing(&self) -> Option<Referenced> {
         self.world_frame.as_ref().map(Referenced::from_world_frame)
+    }
+
+    /// Resolve affine columns to storage-axis positions. Explicit bindings require a world frame,
+    /// two or three distinct, unambiguous declared names, and valid planar geometry. Invalid
+    /// declarations return [`crate::Error::SpatialBinding`]; absence retains the trailing axes.
+    pub fn spatial_axis_indices(&self) -> crate::Result<Vec<usize>> {
+        let Some(names) = &self.spatial_axes else {
+            return Ok((self.axes.len().saturating_sub(3)..self.axes.len()).collect());
+        };
+        let bad = |reason: &str| crate::Error::SpatialBinding {
+            reason: reason.into(),
+        };
+        let wf = self
+            .world_frame
+            .as_ref()
+            .ok_or_else(|| bad("world_frame is required"))?;
+        if !(2..=3).contains(&names.len()) || self.axes.len() != self.shape.len() {
+            return Err(bad(
+                "binding must name two or three axes of a rank-matched array",
+            ));
+        }
+        let mut indices = Vec::with_capacity(names.len());
+        for name in names {
+            let matches: Vec<_> = self
+                .axes
+                .iter()
+                .enumerate()
+                .filter(|(_, axis)| *axis == name)
+                .map(|(i, _)| i)
+                .collect();
+            if name.is_empty() || matches.len() != 1 || indices.contains(&matches[0]) {
+                return Err(bad(
+                    "bound names must be distinct and resolve to exactly one axis",
+                ));
+            }
+            indices.push(matches[0]);
+        }
+        if !wf.affine.iter().all(|v| v.is_finite()) || !wf.is_nondegenerate() {
+            return Err(bad("affine must be finite and non-degenerate"));
+        }
+        let a = &wf.affine;
+        let column = |c| [a[c], a[4 + c], a[8 + c]];
+        let dot = |u: [f64; 3], v: [f64; 3]| u.iter().zip(v).map(|(x, y)| x * y).sum::<f64>();
+        let u = column(0);
+        let v = column(1);
+        let n = column(2);
+        let cross = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        if !dot(cross, n).is_finite() || dot(cross, n) == 0.0 {
+            return Err(bad("affine columns must be linearly independent"));
+        }
+        if names.len() == 2 {
+            // Absolute tolerance 1e-10 applies to the normal length and orthogonality cosines,
+            // accommodating roundoff in an oblique unit-normal completion.
+            let spacing = wf.spacing();
+            if (spacing[2] - 1.0).abs() > 1e-10
+                || (dot(u, n) / spacing[0]).abs() > 1e-10
+                || (dot(v, n) / spacing[1]).abs() > 1e-10
+            {
+                return Err(bad(
+                    "planar completion must be a perpendicular unit normal (tolerance 1e-10)",
+                ));
+            }
+        }
+        Ok(indices)
+    }
+
+    /// Map a full storage-order index to world coordinates, ignoring non-spatial axes. The index
+    /// must have array rank; coordinates may be fractional or outside the array (no bounds check).
+    /// Returns `None` in index space, or a typed binding error for invalid declarations/rank.
+    /// Unlike [`WorldFrame::voxel_to_world`], this applies the array's axis binding first.
+    pub fn index_to_world(&self, index: &[f64]) -> crate::Result<Option<[f64; 3]>> {
+        self.validate()?;
+        let axes = self.spatial_axis_indices()?;
+        if index.len() != self.shape.len() {
+            return Err(crate::Error::SpatialBinding {
+                reason: "index rank must equal array rank".into(),
+            });
+        }
+        let mut spatial = [0.0; 3];
+        for (column, axis) in axes.into_iter().enumerate() {
+            spatial[column] = index[axis];
+        }
+        Ok(self
+            .world_frame
+            .as_ref()
+            .map(|wf| wf.voxel_to_world(spatial)))
     }
 
     /// The per-axis descriptor for `axis`, if one is set (e.g. a dynamic series' time axis). `None` when
@@ -260,8 +468,9 @@ impl ArraySpec {
     /// Emit the **OME-Zarr `multiscales`** metadata (v0.4) for an `levels`-deep pyramid of this array
     /// (ADR-0030 §3): one `dataset` per level carrying its `coordinateTransformations` — a `scale`
     /// (per-axis voxel spacing) and `translation` (world origin) **derived** from the per-level
-    /// [`WorldFrame::at_level`] (single source of truth — geometry is never stored per level). `None`
-    /// unless this is a 3-D array with a `world_frame` (the spatial multiscale case).
+    /// [`WorldFrame::at_level`] (generated volumetric pyramids only). `None`
+    /// unless this is a 3-D array with a `world_frame` and the implicit volume binding. Explicit
+    /// bindings are refused: planar/channel-aware export is tracked by #583 (ADR-0068).
     ///
     /// **Limitation (OME-Zarr, not Tessera):** the 0.4 `multiscales` schema expresses only `scale` +
     /// `translation`, so an **oblique** orientation (off-diagonal affine) is not representable — the
@@ -284,7 +493,7 @@ impl ArraySpec {
     /// assert!(ArraySpec::new(vec![64, 64, 64], "int16").ome_zarr_multiscales(2).is_none());
     /// ```
     pub fn ome_zarr_multiscales(&self, levels: u32) -> Option<serde_json::Value> {
-        if self.shape.len() != 3 {
+        if self.shape.len() != 3 || self.spatial_axes.is_some() {
             return None;
         }
         let wf = self.world_frame.as_ref()?;
@@ -353,6 +562,7 @@ impl ArraySpec {
                 self.shape.len()
             )));
         }
+        self.spatial_axis_indices()?;
         // ADR-0030 post-Accept gate: a present `world_frame` must be **non-degenerate** — every axis
         // needs non-zero spacing, else the voxel→world affine is singular (no invertible geometry).
         if let Some(wf) = &self.world_frame {
@@ -415,7 +625,7 @@ impl Block for ArrayBlock {
         BlockKind::Array
     }
     fn spec_json(&self) -> crate::Result<serde_json::Value> {
-        Ok(serde_json::to_value(&self.spec)?)
+        crate::canonical::to_json_value(&self.spec)
     }
     fn digest(&self) -> crate::Result<String> {
         self.spec.validate()?;
@@ -430,6 +640,128 @@ impl Block for ArrayBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn planar_spec() -> ArraySpec {
+        serde_json::from_value(serde_json::json!({
+            "shape": [8, 9, 3], "dtype": "uint8", "chunks": [8, 9, 3],
+            "axes": ["y", "x", "c"], "codec": "pcodec", "spatial_axes": ["y", "x"],
+            "world_frame": {"affine": [0, 0.5, 0, 10, 0.25, 0, 0, 20, 0, 0, -1, 0],
+                "convention": "LPS", "unit": "um", "space": "scanner"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn planar_world_coordinates_are_channel_independent() {
+        let spec = planar_spec();
+        for c in 0..3 {
+            assert_eq!(
+                spec.index_to_world(&[4.0, 6.0, c as f64]).unwrap(),
+                Some([13.0, 21.0, 0.0])
+            );
+        }
+    }
+
+    #[test]
+    fn planar_bad_bindings_are_refused() {
+        let json = serde_json::to_value(planar_spec()).unwrap();
+        for binding in [
+            serde_json::json!([]),
+            serde_json::json!(["y"]),
+            serde_json::json!(["y", "missing"]),
+            serde_json::json!(["y", "y"]),
+            serde_json::json!(["y", "x", "c", "z"]),
+        ] {
+            let mut bad = json.clone();
+            bad["spatial_axes"] = binding;
+            let spec: ArraySpec = serde_json::from_value(bad).unwrap();
+            assert!(
+                matches!(spec.validate(), Err(crate::Error::SpatialBinding { .. })),
+                "bad binding must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn planar_binding_roundtrips_and_rejects_invalid_geometry() {
+        let spec = planar_spec();
+        assert_eq!(spec.spatial_axis_indices().unwrap(), vec![0, 1]);
+        let back: ArraySpec = serde_json::from_slice(&serde_json::to_vec(&spec).unwrap()).unwrap();
+        assert_eq!(back, spec);
+        assert!(spec.ome_zarr_multiscales(2).is_none());
+        assert!(matches!(
+            spec.index_to_world(&[1.0, 2.0]),
+            Err(crate::Error::SpatialBinding { .. })
+        ));
+        let mut channel_first = spec.clone();
+        channel_first.axes = vec!["c".into(), "y".into(), "x".into()];
+        channel_first.shape = vec![3, 8, 9];
+        assert_eq!(
+            channel_first.index_to_world(&[2.0, 4.0, 6.0]).unwrap(),
+            Some([13.0, 21.0, 0.0])
+        );
+        for field in 0..4 {
+            let mut bad = spec.clone();
+            match field {
+                0 => bad.world_frame = None,
+                1 => bad.axes[2] = "y".into(),
+                2 => bad.world_frame.as_mut().unwrap().affine[10] = -2.0,
+                _ => bad.world_frame.as_mut().unwrap().affine[2] = 1.0,
+            }
+            assert!(matches!(
+                bad.validate(),
+                Err(crate::Error::SpatialBinding { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn explicit_volume_binding_and_nonfinite_affines() {
+        let mut spec = planar_spec();
+        spec.spatial_axes = Some(vec!["c".into(), "x".into(), "y".into()]);
+        assert_eq!(
+            spec.index_to_world(&[4.0, 6.0, 2.0]).unwrap(),
+            Some([13.0, 20.5, -4.0])
+        );
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for i in 0..12 {
+                let mut bad = planar_spec();
+                bad.world_frame.as_mut().unwrap().affine[i] = value;
+                assert!(matches!(
+                    bad.validate(),
+                    Err(crate::Error::SpatialBinding { .. })
+                ));
+            }
+        }
+        let mut singular = planar_spec();
+        let a = &mut singular.world_frame.as_mut().unwrap().affine;
+        a[1] = a[0];
+        a[5] = a[4];
+        a[9] = a[8];
+        assert!(matches!(
+            singular.validate(),
+            Err(crate::Error::SpatialBinding { .. })
+        ));
+    }
+
+    #[test]
+    fn implicit_spatial_binding_preserves_legacy_bytes_and_volume_coordinates() {
+        let spec = ArraySpec::new(vec![2, 8, 9, 10], "int16");
+        let bytes = serde_json::to_vec(&spec).unwrap();
+        assert!(!String::from_utf8(bytes.clone())
+            .unwrap()
+            .contains("spatial_axes"));
+        let back: ArraySpec = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(serde_json::to_vec(&back).unwrap(), bytes);
+        assert_eq!(back.spatial_axis_indices().unwrap(), vec![1, 2, 3]);
+        assert_eq!(back.index_to_world(&[1.0, 2.0, 3.0, 4.0]).unwrap(), None);
+        let mut volume = back;
+        volume.world_frame = planar_spec().world_frame;
+        assert_eq!(
+            volume.index_to_world(&[100.0, 4.0, 6.0, 2.0]).unwrap(),
+            Some([13.0, 21.0, -2.0])
+        );
+    }
 
     #[test]
     fn to_physical_applies_the_affine_1d_rescale() {
@@ -773,7 +1105,8 @@ mod tests {
         b.add_block(&ArrayBlock::new("volume", mk())).unwrap();
         let m = b.seal().unwrap();
         // the per-axis descriptor travels through manifest JSON and verifies under its manifest_hash.
-        let back = Manifest::from_json_verified(&m.to_json().unwrap()).unwrap();
+        let (bytes, seal) = m.to_stored().unwrap();
+        let back = Manifest::from_stored(&bytes, &seal).unwrap();
         let blk = back
             .blocks
             .iter()

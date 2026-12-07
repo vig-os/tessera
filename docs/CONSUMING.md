@@ -1,12 +1,14 @@
 # Consuming Tessera (pre-release)
 
-Tessera is pre-1.0 and iterates on the `dev` branch; the first release (`0.1.0-alpha.1`) is deliberately
-**held** (see `release-plz.toml`). Until it is cut, Tessera is **not** published to crates.io / PyPI /
-npm — consume it directly from git or the Nix flake. All three paths below are verified working.
+Tessera is pre-1.0 and iterates on the `dev` branch. Releases (`v0.1.0-alpha.N`) are published as
+[GitHub Releases](https://github.com/vig-os/tessera/releases), but Tessera is **not** published to
+crates.io / PyPI / npm — consume it directly from git or the Nix flake. All three paths below are verified
+working.
 
-> **Point at `dev`, not `main`.** The flake packages and the library crates live on `dev`; `main` is
-> release-only and far behind, with none of this yet. Pin a specific commit (or, once the alpha is cut,
-> the `v0.1.0-alpha.1` tag) for reproducible builds — `dev` is a moving target.
+> **`dev` or a release, not "whatever `main` is".** `dev` is the moving development branch. `main` is the
+> latest release: after every release it is promoted to the newest `v<version>` tag
+> ([RELEASING.md](RELEASING.md)), so it moves only when a release is cut. Pin a specific `v<version>` tag
+> (or commit) for reproducible builds.
 
 ## Run the CLI (no install)
 
@@ -47,8 +49,9 @@ crates fine (no root `Cargo.toml` needed). Native build dependencies a Rust cons
 
 - `tessera-core` — pure Rust, no native deps.
 - `tessera-io` — pulls the Vortex stack, so it needs `libclang` (bindgen) at build time.
-- `tessera-ingest` — additionally links `libhdf5` via `pkg-config`, or build with
-  `--features static-hdf5` to vendor HDF5 (needs CMake + a C compiler).
+- `tessera-ingest` — defaults to generic readers without libhdf5. Enable `dicom` or `hdf5` for vendor
+  input, or `full` for every reader. Only `hdf5` requires native libhdf5 via `pkg-config`;
+  `static-hdf5` implies `hdf5` and vendors it (needs CMake + a C compiler).
 
 The Nix dev shell provides all of these; outside Nix, install them yourself.
 

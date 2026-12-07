@@ -13,8 +13,8 @@
 //!      the `ingested_via_spec` edge. The `manifest_hash` on a `derived_from` edge is exactly what
 //!      [`tessera_core::provenance::verify_chain`] checks.
 //!    - dispatches on the format-tagged variant ([`crate::spec::FormatOptions`]) to the
-//!      extended ingest builders ([`crate::dicom::to_recon_product`] / [`crate::nifti`] /
-//!      [`crate::raw`] / [`crate::ge_hdf5`]).
+//!      extended ingest builders (`crate::dicom::to_recon_product` / [`crate::nifti`] /
+//!      [`crate::raw`] / `crate::ge_hdf5`).
 //!    - writes the sealed product to `<out_dir>/<member-id>.tsra` (via `tessera_io::pack` or the
 //!      streaming `_to_file` for the hdf-compound stream path).
 //!    - records `(name → (id, manifest_hash))` so children can reference this product.
@@ -31,15 +31,19 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use tessera_core::collection::{
-    member_filename, sanitize_reference, CollectionBuilder, MemberKind,
-};
+use tessera_core::block::BlockName;
+#[cfg(feature = "hdf5")]
+use tessera_core::collection::sanitize_reference;
+use tessera_core::collection::{member_filename, CollectionBuilder, MemberKind};
 use tessera_core::manifest::Manifest;
 use tessera_core::provenance::Source;
 use tessera_core::{Error, Result};
-use tessera_io::{pack, pack_streaming_verified, stamp_ingest_provenance, ProvenanceOptions};
+use tessera_io::pack_streaming_verified;
+use tessera_io::{pack, stamp_ingest_provenance, ProvenanceOptions};
 
-use crate::spec::{spec_hash, validate, FormatOptions, IngestSpec, StreamingMode};
+#[cfg(feature = "hdf5")]
+use crate::spec::StreamingMode;
+use crate::spec::{spec_hash, validate, FormatOptions, IngestSpec};
 
 /// The provenance-edge role tag the engine uses to record "this product was produced by running
 /// spec X". One per member, pinned to the spec's `content_hash` (`blake3` over canonical-JSON of
@@ -50,6 +54,7 @@ pub const SPEC_PROVENANCE_ROLE: &str = "ingested_via_spec";
 /// embedded on this path (#269 leak fix — [`without_raw_header`]), but the curated `identifying`-tier
 /// fields (patient pseudonym, study/series UIDs) are still sealed in the clear. Non-silent so an
 /// operator can't ship identifiable data by forgetting a flag.
+#[cfg(feature = "dicom")]
 fn warn_dicom_not_deidentified() {
     tracing::warn!(
         target: "tessera::ingest",
@@ -83,6 +88,18 @@ pub fn run(
     cfg: &tessera_io::WriteConfig,
     stream_threshold: u64,
 ) -> Result<tessera_core::Collection> {
+    // Validate BEFORE touching the filesystem. `run_into` validates too (it needs the topo order),
+    // so this is a cheap pure re-check bought for one property: a rejected spec leaves **nothing**
+    // behind, not even an empty `out_dir`. That matters most for the ADR-0056 §7 laundering rule,
+    // whose whole point is to refuse at the door — an operator who is told "this spec cannot run"
+    // should not then find an output directory suggesting it partly did.
+    validate(spec)?;
+    for product in &spec.products {
+        let backend = crate::backends::backend_name(&product.options);
+        if !crate::backends::BACKENDS_ENABLED.contains(&backend) {
+            return Err(Error::BackendNotCompiled(backend));
+        }
+    }
     // Atomicity (#302): the engine writes each member `.tsra` as it goes, so a failure on member N
     // used to leave members 0..N orphaned in `out_dir` with NO `collection.json` — a half-written
     // collection indistinguishable from a complete one. Fix: run the whole spec into a private
@@ -288,7 +305,7 @@ fn run_into(
     let collection = cb.seal()?;
 
     let coll_path = out_dir.join("collection.json");
-    std::fs::write(&coll_path, collection.to_json()?).map_err(|e| {
+    tessera_io::stored::write_collection(&coll_path, &collection).map_err(|e| {
         Error::Invalid(format!("ingest-engine: write {}: {e}", coll_path.display()))
     })?;
     Ok(collection)
@@ -328,8 +345,8 @@ fn dispatch(
     p: &crate::spec::ProductSpec,
     extra_sources: &[Source],
     out_dir: &Path,
-    cfg: &tessera_io::WriteConfig,
-    stream_threshold: u64,
+    _cfg: &tessera_io::WriteConfig,
+    _stream_threshold: u64,
     timestamp: &str,
     parents: &[&Manifest],
 ) -> Result<(Manifest, ())> {
@@ -356,7 +373,7 @@ fn dispatch(
             )?;
             let m = seal_streaming_to_tsra(
                 m,
-                &[("data".to_string(), input.as_path())],
+                &[(BlockName::new("data")?, input.as_path())],
                 out_dir,
                 p,
                 parents,
@@ -377,6 +394,9 @@ fn dispatch(
             let m = seal_to_tsra(m, &payloads, out_dir, p, parents, timestamp.as_str())?;
             Ok((m, ()))
         }
+        #[cfg(not(feature = "dicom"))]
+        FormatOptions::Dicom { .. } => Err(Error::BackendNotCompiled("dicom")),
+        #[cfg(feature = "dicom")]
         FormatOptions::Dicom {
             input,
             deidentify,
@@ -411,6 +431,9 @@ fn dispatch(
             attach_identity_envelope(out_dir, &m, identity.as_ref(), &recips)?;
             Ok((m, ()))
         }
+        #[cfg(not(feature = "dicom"))]
+        FormatOptions::DicomSeries { .. } => Err(Error::BackendNotCompiled("dicom-series")),
+        #[cfg(feature = "dicom")]
         FormatOptions::DicomSeries {
             inputs,
             deidentify,
@@ -503,6 +526,117 @@ fn dispatch(
             let m = seal_to_tsra(m, &payloads, out_dir, p, parents, timestamp.as_str())?;
             Ok((m, ()))
         }
+        // ── The generic-ingest lanes (ADR-0056 §11 P1) ──
+        //
+        // ADR-0057 §6's shape: the enum variant always **parses** (so a TOML spec's `spec_hash` is
+        // portable across builds and an archival spec never becomes unreadable), and only the
+        // *handler* is feature-gated. An unavailable backend is a clean, typed runtime error — never
+        // a parse error that would point at the file instead of at the build. The gating itself lives
+        // in `decode_generic_table`, so all three lanes share one shape.
+        FormatOptions::Parquet { input, .. }
+        | FormatOptions::Arrow { input, .. }
+        | FormatOptions::Csv { input, .. } => {
+            #[cfg(any(feature = "parquet", feature = "arrow", feature = "csv"))]
+            {
+                let (table, source_format, decoder) = decode_generic_table(&p.options)?
+                    .ok_or_else(|| {
+                        Error::Invalid(
+                            "ingest-engine: internal — a generic variant did not decode".into(),
+                        )
+                    })?;
+                let m = seal_generic_table(
+                    &table,
+                    p,
+                    input,
+                    source_format,
+                    decoder,
+                    generic_column_meta(&p.options),
+                    label,
+                    extra_sources,
+                    &timestamp,
+                    out_dir,
+                    parents,
+                )?;
+                Ok((m, ()))
+            }
+            // A build with every generic lane off still parses the spec and still computes its
+            // `spec_hash`; only the run fails, and it names which backend is missing.
+            #[cfg(not(any(feature = "parquet", feature = "arrow", feature = "csv")))]
+            {
+                let _ = input;
+                Err(Error::BackendNotCompiled(crate::backends::backend_name(
+                    &p.options,
+                )))
+            }
+        }
+        // ── The generic ARRAY lane (ADR-0056 §11) ──
+        //
+        // The one generic backend whose primitive depends on the FILE rather than the format: a NumPy
+        // structured dtype is rows of typed fields, so it routes to the table primitive (§1). The spec
+        // declares `array`, and this arm honours whichever the header turned out to hold rather than
+        // making an operator predict their own dtype.
+        FormatOptions::Npy { input } | FormatOptions::NpzMember { input, .. } => {
+            #[cfg(feature = "npy")]
+            {
+                let content = match &p.options {
+                    // The enum stays closed and total (ADR-0057 §6); only the handler is gated. A
+                    // build with `npy` but not `npz` can still read a bare `.npy`, and says so about
+                    // the archive rather than failing as though the format were unknown (§7).
+                    #[cfg(feature = "npz")]
+                    FormatOptions::NpzMember { input, member } => {
+                        crate::npy::read_npz_member(input, member)?
+                    }
+                    #[cfg(not(feature = "npz"))]
+                    FormatOptions::NpzMember { .. } => {
+                        return Err(Error::BackendNotCompiled(crate::backends::backend_name(
+                            &p.options,
+                        )))
+                    }
+                    _ => crate::npy::read_npy(input)?,
+                };
+                let source_format = match &p.options {
+                    FormatOptions::NpzMember { .. } => "npz",
+                    _ => "npy",
+                };
+                let opts = crate::canonical::GenericIngest {
+                    name: &p.name,
+                    timestamp: &timestamp,
+                    description: p
+                        .description
+                        .as_deref()
+                        .unwrap_or("generically-ingested array"),
+                    source_format,
+                    source_path: input,
+                    source_label: label,
+                    extra_sources,
+                    // Branches exactly where `source_format` does: `.npz` goes through the zip
+                    // archive reader, `.npy` through nothing but our own parser, and the seal must
+                    // not claim otherwise (#477).
+                    decoder: match &p.options {
+                        FormatOptions::NpzMember { .. } => crate::decoder::Decoder::NPZ,
+                        _ => crate::decoder::Decoder::NPY,
+                    },
+                    generation: p.generation.clone(),
+                    column_meta: generic_column_meta(&p.options),
+                };
+                // One dispatch, shared with `seal_generic_product`, so the declared-vs-actual check
+                // cannot be present in one copy and missing in the other.
+                let (m, payloads) =
+                    seal_npy_content(content, Some(p.schema.as_str()), input, &p.name, &opts)?;
+                let m = seal_to_tsra(m, &payloads, out_dir, p, parents, timestamp.as_str())?;
+                Ok((m, ()))
+            }
+            #[cfg(not(feature = "npy"))]
+            {
+                let _ = input;
+                Err(Error::BackendNotCompiled(crate::backends::backend_name(
+                    &p.options,
+                )))
+            }
+        }
+        #[cfg(not(feature = "hdf5"))]
+        FormatOptions::HdfCompound { .. } => Err(Error::BackendNotCompiled("hdf-compound")),
+        #[cfg(feature = "hdf5")]
         FormatOptions::HdfCompound {
             input,
             dataset,
@@ -515,7 +649,7 @@ fn dispatch(
             // The opt-in GEDDF quantize/annotate transform (#310) operates on the whole in-memory
             // table, so it forces the batch path (the streaming slab writer has no transform seam yet).
             let should_stream =
-                !*quantize && resolve_streaming(*streaming, input, dataset, stream_threshold)?;
+                !*quantize && resolve_streaming(*streaming, input, dataset, _stream_threshold)?;
             if should_stream {
                 // Stream straight to disk — the bounded-memory + multi-block path. The output path
                 // is computed BEFORE the seal because the streaming writer writes the .tsra
@@ -533,6 +667,9 @@ fn dispatch(
                 let inherited_study = parents.iter().find_map(|m| m.study.as_deref());
                 // Build extra_sources with the canonical `ingested_from` flowing through the
                 // streaming session (it adds its own `ingested_from`); pass `extra_sources` as-is.
+                // #416: the spec's `[product.generation]`/`[product.producer]` (ADR-0058 §1/§2) ride
+                // the same pre-seal bag — the batch path's `apply_spec_metadata` has no counterpart
+                // here, so anything not declared before the first block commits is dropped silently.
                 let m = crate::ge_hdf5::stream_to_listmode_product_2p_to_file(
                     input,
                     dataset,
@@ -541,14 +678,18 @@ fn dispatch(
                     *slab_rows,
                     &stage,
                     &tmp_out,
-                    cfg,
+                    _cfg,
                     block_prefix,
                     row_index,
                     label,
                     extra_sources,
-                    &inherited,
-                    inherited_study,
-                    &p.metadata,
+                    &crate::ge_hdf5::StreamProvenance {
+                        inherited: Some(&inherited),
+                        inherited_study,
+                        metadata: Some(&p.metadata),
+                        generation: p.generation.as_ref(),
+                        producer: p.producer.as_ref(),
+                    },
                 )?;
                 // Rename the pending .tsra to its id-named final path. Same filesystem → rename is
                 // atomic, so a crash here leaves either the old or the new file in place.
@@ -611,9 +752,332 @@ fn dispatch(
     }
 }
 
+/// Decode a generic table source into a canonicalised table, naming the source format and the decoder
+/// that read it.
+///
+/// The single place the three generic lanes are chosen between. Both the dispatch arms below and the
+/// conformance corpus go through it, which is what keeps the corpus honest: a fixture must exercise the
+/// same decode a real ingest does, not a parallel re-implementation that could drift from it.
+///
+/// Returns `None` for a non-generic (vendor) backend — the caller is expected to have dispatched it
+/// elsewhere, and the `match` is total so a new variant cannot be silently forgotten.
+#[cfg(any(feature = "parquet", feature = "arrow", feature = "csv"))]
+pub fn decode_generic_table(
+    opts: &FormatOptions,
+) -> Result<
+    Option<(
+        crate::canonical::CanonicalTable,
+        &'static str,
+        crate::decoder::Decoder,
+    )>,
+> {
+    Ok(match opts {
+        FormatOptions::Parquet { input, exclude, .. } => {
+            #[cfg(feature = "parquet")]
+            {
+                Some((
+                    crate::parquet_table::read_table(input, exclude)?,
+                    "parquet",
+                    crate::decoder::Decoder::PARQUET,
+                ))
+            }
+            #[cfg(not(feature = "parquet"))]
+            {
+                let _ = (input, exclude);
+                return Err(Error::BackendNotCompiled("parquet"));
+            }
+        }
+        FormatOptions::Arrow { input, exclude, .. } => {
+            #[cfg(feature = "arrow")]
+            {
+                Some((
+                    crate::arrow_table::read_arrow_table(input, exclude)?,
+                    "arrow",
+                    crate::decoder::Decoder::ARROW_IPC,
+                ))
+            }
+            #[cfg(not(feature = "arrow"))]
+            {
+                let _ = (input, exclude);
+                return Err(Error::BackendNotCompiled("arrow"));
+            }
+        }
+        FormatOptions::Csv {
+            input,
+            columns,
+            delimiter,
+            header,
+            null_tokens,
+            exclude,
+            ..
+        } => {
+            #[cfg(feature = "csv")]
+            {
+                let mut o = crate::csv_table::CsvOptions::from_decls(columns)?;
+                if let Some(d) = delimiter {
+                    o.delimiter = one_byte_delimiter(d)?;
+                }
+                o.header = *header;
+                o.null_tokens = null_tokens.clone();
+                o.exclude = exclude.clone();
+                Some((
+                    crate::csv_table::read_table(input, &o)?,
+                    "csv",
+                    crate::decoder::Decoder::CSV,
+                ))
+            }
+            #[cfg(not(feature = "csv"))]
+            {
+                let _ = (input, columns, delimiter, header, null_tokens, exclude);
+                return Err(Error::BackendNotCompiled("csv"));
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Decode **and seal** one generic-ingest product, choosing the primitive the source implies.
+///
+/// The single path both the engine's dispatch arms and the conformance corpus take, so a fixture
+/// exercises the real ingest rather than a parallel re-implementation that could drift from it. It stops
+/// short of writing the `.tsra` — the caller does that, because the engine writes into a staging
+/// directory and the corpus only needs the manifest.
+///
+/// Returns `None` for a non-generic (vendor) backend, so the `match` stays total and a new variant
+/// cannot be silently forgotten.
+/// Seal decoded `.npy` content, checking the declared schema against the primitive the file turned out
+/// to hold.
+///
+/// **One function because there were two.** `run` and [`seal_generic_product`] both dispatched on
+/// `NpyContent`, and only one of them checked the declaration — so the corpus path and the spec path
+/// could disagree about what is acceptable, which is the shape of bug that survives review by looking
+/// correct in whichever copy the reviewer opened. There is one dispatch now and the check rides inside
+/// it.
+///
+/// `declared` is the spec's `schema`, or `None` where there is no declaration to falsify (the
+/// conformance corpus seals content directly, with no spec).
+#[cfg(feature = "npy")]
+fn seal_npy_content(
+    content: crate::npy::NpyContent,
+    declared: Option<&str>,
+    input: &std::path::Path,
+    name: &str,
+    opts: &crate::canonical::GenericIngest<'_>,
+) -> Result<(Manifest, Vec<tessera_io::BlockPayload>)> {
+    match content {
+        crate::npy::NpyContent::Array(a) => {
+            // `spec::check_no_schema_laundering` lets a `.npy` product declare `table`, because a
+            // NumPy **structured** dtype really is rows of typed fields and an operator cannot know
+            // which they have without opening the file. That relaxation is only honest until the file
+            // IS open: a spec claiming `table` over a plain array would otherwise seal an **array**
+            // whose declared contract said otherwise — the declared-vs-actual disagreement the
+            // laundering rule exists to stop, merely deferred to where it became knowable.
+            //
+            // Only this direction is an error. `array` is the agnostic declaration and stays accepted
+            // whichever primitive the header holds (that is the point of the relaxation); `table` is a
+            // positive claim, and a plain array falsifies it.
+            if declared == Some("table") {
+                return Err(Error::Invalid(format!(
+                    "ingest-spec: product '{name}' declares schema 'table', but {} holds a plain \
+                     (non-structured) NumPy dtype, so the ingest produces an 'array'.\n  \
+                     A structured/record dtype would be a table; this file is not one.\n  \
+                     use:  schema = \"array\"  (or omit it — 'array' is the default for this backend, \
+                     and it also accepts a structured dtype)",
+                    input.display()
+                )));
+            }
+            crate::canonical::to_array_product(&a.spec, &a.data, &a.transforms, opts)
+        }
+        crate::npy::NpyContent::Table(table) => {
+            warn_unclassified_identifying_columns(&table, opts.column_meta, name);
+            crate::canonical::to_table_product(&table, opts)
+        }
+    }
+}
+
+#[cfg(any(
+    feature = "parquet",
+    feature = "arrow",
+    feature = "csv",
+    feature = "npy"
+))]
+pub fn seal_generic_product(
+    options: &FormatOptions,
+    opts: &crate::canonical::GenericIngest<'_>,
+) -> Result<Option<(Manifest, Vec<tessera_io::BlockPayload>)>> {
+    // The ARRAY lane, whose primitive depends on the file: a NumPy structured dtype is a table.
+    #[cfg(feature = "npy")]
+    if let FormatOptions::Npy { input } | FormatOptions::NpzMember { input, .. } = options {
+        let content = match options {
+            #[cfg(feature = "npz")]
+            FormatOptions::NpzMember { member, .. } => crate::npy::read_npz_member(input, member)?,
+            #[cfg(not(feature = "npz"))]
+            FormatOptions::NpzMember { .. } => {
+                return Err(Error::BackendNotCompiled(crate::backends::backend_name(
+                    options,
+                )))
+            }
+            _ => crate::npy::read_npy(input)?,
+        };
+        // No spec here, so no declaration to falsify — the corpus seals content directly.
+        return Ok(Some(seal_npy_content(
+            content, None, input, opts.name, opts,
+        )?));
+    }
+    // The TABLE lane.
+    #[cfg(any(feature = "parquet", feature = "arrow", feature = "csv"))]
+    if let Some((table, _, _)) = decode_generic_table(options)? {
+        warn_unclassified_identifying_columns(&table, opts.column_meta, opts.name);
+        return Ok(Some(crate::canonical::to_table_product(&table, opts)?));
+    }
+    Ok(None)
+}
+
+/// The `source_format` and decoder a generic backend records — the two facts `GenericIngest` needs that
+/// only the backend knows.
+#[cfg(any(
+    feature = "parquet",
+    feature = "arrow",
+    feature = "csv",
+    feature = "npy"
+))]
+pub fn generic_source_and_decoder(
+    options: &FormatOptions,
+) -> Option<(&'static str, crate::decoder::Decoder)> {
+    match options {
+        FormatOptions::Parquet { .. } => Some(("parquet", crate::decoder::Decoder::PARQUET)),
+        FormatOptions::Arrow { .. } => Some(("arrow", crate::decoder::Decoder::ARROW_IPC)),
+        FormatOptions::Csv { .. } => Some(("csv", crate::decoder::Decoder::CSV)),
+        FormatOptions::Npy { .. } => Some(("npy", crate::decoder::Decoder::NPY)),
+        FormatOptions::NpzMember { .. } => Some(("npz", crate::decoder::Decoder::NPZ)),
+        _ => None,
+    }
+}
+
+/// Seal a canonicalised generic table as a `table` product and write its `.tsra`.
+///
+/// One helper for all three generic lanes, so the parts that must not drift between them — the
+/// decoder record, the `source_format` field, the operator's recipe, the `--column-meta` application,
+/// the PHI advisory — are written once. The lanes differ only in how they produced the `CanonicalTable`.
+#[cfg(any(feature = "parquet", feature = "arrow", feature = "csv"))]
+#[allow(clippy::too_many_arguments)] // the dispatch context, same as every other backend seam
+fn seal_generic_table(
+    table: &crate::canonical::CanonicalTable,
+    p: &crate::spec::ProductSpec,
+    input: &Path,
+    source_format: &str,
+    decoder: crate::decoder::Decoder,
+    column_meta: &crate::column_meta::ColumnMeta,
+    label: Option<&str>,
+    extra_sources: &[Source],
+    timestamp: &str,
+    out_dir: &Path,
+    parents: &[&Manifest],
+) -> Result<Manifest> {
+    warn_unclassified_identifying_columns(table, column_meta, &p.name);
+    let (m, payloads) = crate::canonical::to_table_product(
+        table,
+        &crate::canonical::GenericIngest {
+            name: &p.name,
+            timestamp,
+            description: p
+                .description
+                .as_deref()
+                .unwrap_or("generically-ingested table"),
+            source_format,
+            source_path: input,
+            source_label: label,
+            extra_sources,
+            decoder,
+            generation: p.generation.clone(),
+            column_meta,
+        },
+    )?;
+    seal_to_tsra(m, &payloads, out_dir, p, parents, timestamp)
+}
+
+/// The `column_meta` of a generic variant — the one field the collapsed dispatch arm still needs
+/// per-variant, and the `match` stays total so a new generic backend must declare it.
+#[cfg(any(
+    feature = "parquet",
+    feature = "arrow",
+    feature = "csv",
+    feature = "npy"
+))]
+fn generic_column_meta(opts: &FormatOptions) -> &crate::column_meta::ColumnMeta {
+    use crate::column_meta::ColumnMeta;
+    /// The empty annotation set a vendor backend maps to. `OnceLock` rather than a `const`, because
+    /// `ColumnMeta` owns a `BTreeMap` and a borrow has to outlive the call.
+    static NONE: std::sync::OnceLock<ColumnMeta> = std::sync::OnceLock::new();
+    match opts {
+        FormatOptions::Parquet { column_meta, .. }
+        | FormatOptions::Arrow { column_meta, .. }
+        | FormatOptions::Csv { column_meta, .. } => column_meta,
+        _ => NONE.get_or_init(ColumnMeta::empty),
+    }
+}
+
+/// ADR-0056 §7's suspect-column advisory: print **once**, to stderr, with the fix.
+///
+/// Never gates the ingest, and deliberately quiet when there is nothing an operator could act on.
+/// §9's loudness rule is why this is one aggregated line per product rather than one per column:
+/// someone running `find … -exec tessera ingest …` across 5000 files must not scroll 30k lines of
+/// advice. It goes through the `tracing` facade, so a non-TTY consumer can filter it out entirely.
+#[cfg(any(
+    feature = "parquet",
+    feature = "arrow",
+    feature = "csv",
+    feature = "npy"
+))]
+fn warn_unclassified_identifying_columns(
+    table: &crate::canonical::CanonicalTable,
+    column_meta: &crate::column_meta::ColumnMeta,
+    product: &str,
+) {
+    let classified = column_meta.classified();
+    let suspect: Vec<&str> = table
+        .columns
+        .iter()
+        .map(|(c, _)| c.name.as_str())
+        .filter(|n| crate::column_meta::looks_identifying(n))
+        .filter(|n| !classified.contains(n))
+        .collect();
+    if suspect.is_empty() {
+        return;
+    }
+    tracing::warn!(
+        target: "tessera::ingest::phi",
+        member = %product,
+        columns = %suspect.join(", "),
+        "column(s) '{}' match an identifying-name pattern (MRN / patient id / name / DOB / \
+         accession / UID) and no --column-meta gave them a tier; stamped: unknown. Classify before \
+         sharing: add a [<column>] sensitivity = \"identifying\" entry to a --column-meta file, or \
+         edit after the fact with `tessera commit --set`.",
+        suspect.join("', '")
+    );
+}
+
+/// Parse a spec's one-character `delimiter` string into a byte.
+///
+/// A whole `char` rather than a byte in the TOML because `"\t"` must be writable; but the `csv`
+/// tokenizer takes a byte, and a multi-byte delimiter is not a thing RFC 4180 has — so a
+/// `delimiter = "::"` is an error rather than a silently truncated `:`.
+#[cfg(feature = "csv")]
+fn one_byte_delimiter(d: &str) -> Result<u8> {
+    let bytes = d.as_bytes();
+    match bytes {
+        [b] => Ok(*b),
+        _ => Err(Error::Invalid(format!(
+            "ingest-spec: delimiter must be exactly one ASCII character, got '{d}' ({} bytes)",
+            bytes.len()
+        ))),
+    }
+}
+
 /// Resolve the streaming mode for an `hdf-compound` product: `auto` measures
 /// `rows × row_bytes` via [`crate::ge_hdf5::compound_columns`] + the dataset shape; explicit
 /// overrides bypass the measurement.
+#[cfg(feature = "hdf5")]
 fn resolve_streaming(
     mode: StreamingMode,
     input: &Path,
@@ -642,6 +1106,7 @@ fn resolve_streaming(
 }
 
 /// Open the HDF5 file, read the row count of `dataset`, close. Cheap (no payload bytes touched).
+#[cfg(feature = "hdf5")]
 fn hdf_compound_rows(input: &Path, dataset: &str) -> Result<u64> {
     use hdf5_metno as hdf5;
     let file = hdf5::File::open(input).map_err(|e| {
@@ -654,11 +1119,11 @@ fn hdf_compound_rows(input: &Path, dataset: &str) -> Result<u64> {
     u64::try_from(n).map_err(|e| Error::Invalid(format!("ingest-engine: row count overflow: {e}")))
 }
 
-/// Seal one in-memory product to `<out_dir>/<id>.tsra`. Idempotent: the same manifest → same path.
-/// Pack a built (batch-path) product to `<out_dir>/<id>.tsra`, **applying the spec's
-/// `[product.metadata]` overrides first** so they ride the sealed `manifest_hash`. Returns the
-/// manifest actually written (re-sealed if metadata was applied) so the engine validates + records the
-/// SAME manifest it wrote. `id` is unchanged by the override (from_manifest keeps product/name/
+/// Pack a built (batch-path) product to `<out_dir>/<file_name(id)>.tsra`, using
+/// [`tessera_core::names::file_name`] to encode the stem. Idempotent: the same manifest → same path.
+/// Apply the spec's `[product.metadata]` overrides first so they ride the sealed `manifest_hash`.
+/// Returns the manifest actually written (re-sealed if metadata was applied), so the engine validates
+/// and records the same manifest it wrote. `id` is unchanged by the override (from_manifest keeps product/name/
 /// timestamp), so the filename is stable; only the metadata + `manifest_hash` change.
 fn seal_to_tsra(
     m: Manifest,
@@ -682,6 +1147,7 @@ fn seal_to_tsra(
 /// Parse the crypto-shred recipient list (ADR-0047) — `age` public-key strings from the spec /
 /// `--recipient` — into typed recipients. An empty list means "not crypto-shred" (the common case),
 /// so this returns an empty `Vec` without error; a malformed key is a hard, typed error.
+#[cfg(feature = "dicom")]
 fn parse_recipients(recipients: &[String]) -> Result<Vec<age::x25519::Recipient>> {
     recipients
         .iter()
@@ -693,6 +1159,7 @@ fn parse_recipients(recipients: &[String]) -> Result<Vec<age::x25519::Recipient>
 /// full DICOM header so it is **never** embedded into `extra["dicom_header"]` of a shareable, sealed
 /// product. Identifying material lands in a shared product only via the encrypted crypto-shred
 /// envelope (ADR-0047) or a deliberate de-id — never as a raw plaintext header (user decision).
+#[cfg(feature = "dicom")]
 fn without_raw_header(mut img: crate::dicom::DicomImage) -> crate::dicom::DicomImage {
     img.header_json = serde_json::Value::Null;
     img
@@ -703,6 +1170,7 @@ fn without_raw_header(mut img: crate::dicom::DicomImage) -> crate::dicom::DicomI
 /// `aux/identity/identity.age` (outside the seal, so `id`/`content_hash`/`manifest_hash` are
 /// unchanged — a crypto-shred product and a plain de-id product share all three). A no-op when there
 /// is no identity to attach (the non-crypto-shred paths pass `None`).
+#[cfg(feature = "dicom")]
 fn attach_identity_envelope(
     out_dir: &Path,
     m: &Manifest,
@@ -732,7 +1200,7 @@ fn attach_identity_envelope(
 /// byte-identical to the unverified path (the conformance corpus is unaffected).
 fn seal_streaming_to_tsra(
     m: Manifest,
-    sources: &[(String, &Path)],
+    sources: &[(BlockName, &Path)],
     out_dir: &Path,
     p: &crate::spec::ProductSpec,
     parents: &[&Manifest],
@@ -750,6 +1218,7 @@ fn seal_streaming_to_tsra(
 /// seal (not via [`apply_spec_metadata`]), so it needs the inherited fields up-front rather than a
 /// post-build `inherit_identity_from`. Schema-driven — the engine holds no field list; the first
 /// parent carrying a field wins. (`study` is a manifest field carried by the spec, not returned here.)
+#[cfg(feature = "hdf5")]
 fn inherited_metadata(parents: &[&Manifest], product: &str) -> BTreeMap<String, serde_json::Value> {
     let mut out = BTreeMap::new();
     let registry = tessera_core::SchemaRegistry::builtin();
@@ -788,7 +1257,7 @@ fn apply_spec_metadata(
     if meta.is_empty() && parents.is_empty() && !has_generation {
         return Ok(m);
     }
-    let mut b = tessera_core::ProductBuilder::from_manifest(&m);
+    let mut b = tessera_core::ProductBuilder::from_manifest(&m)?;
     // (1) Inherit schema-flagged identity from each parent (fills only fields the child lacks).
     if !parents.is_empty() {
         let registry = tessera_core::SchemaRegistry::builtin();
@@ -818,16 +1287,141 @@ pub use crate::spec::parse as parse_spec;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "hdf5")]
     use hdf5_metno as hdf5;
+    #[cfg(feature = "hdf5")]
     use hdf5_metno::H5Type;
+    #[cfg(any(feature = "hdf5", feature = "npy"))]
     use std::path::PathBuf;
 
+    #[cfg(any(feature = "hdf5", feature = "npy"))]
     const TS: &str = "2024-01-01T00:00:00Z";
+
+    #[cfg(not(all(feature = "dicom", feature = "hdf5")))]
+    #[test]
+    fn disabled_vendor_backends_parse_but_fail_before_creating_output() {
+        for (backend, schema, input, enabled) in [
+            (
+                "dicom",
+                "recon",
+                "input = 'absent.dcm'",
+                cfg!(feature = "dicom"),
+            ),
+            (
+                "dicom-series",
+                "recon",
+                "inputs = ['absent.dcm']",
+                cfg!(feature = "dicom"),
+            ),
+            (
+                "hdf-compound",
+                "listmode",
+                "input = 'absent.h5'\ndataset = 'events_2p'",
+                cfg!(feature = "hdf5"),
+            ),
+        ] {
+            if enabled {
+                continue;
+            }
+            let text = format!(
+                "[collection]\nname = 'off'\ntimestamp = '2024-01-01T00:00:00Z'\n\n\
+                 [[product]]\nname = 'off'\nrole = 'raw'\nschema = '{schema}'\nformat = '{backend}'\n{input}\n"
+            );
+            let spec = crate::spec::parse_str(&text).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let out = dir.path().join("out");
+            let err = run(
+                &spec,
+                Path::new("inline"),
+                &out,
+                &tessera_io::WriteConfig::for_system().workers(1),
+                1,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, Error::BackendNotCompiled(name) if name == backend),
+                "{err}"
+            );
+            assert!(!out.exists(), "disabled decoder created output");
+        }
+    }
+
+    /// A `.npy` spec may declare `schema = "table"` — `spec::check_no_schema_laundering` permits it
+    /// because a NumPy **structured** dtype genuinely is a table and an operator cannot know their own
+    /// dtype without opening the file. But nothing re-checked the claim once the file *was* open, so a
+    /// spec declaring `table` over a plain array sealed an **array** product while its sealed spec said
+    /// `table` — the declared-vs-actual disagreement the laundering rule exists to prevent, deferred
+    /// past the point where it became checkable.
+    ///
+    /// Only that direction is an error: `array` is the agnostic declaration and must keep accepting
+    /// either primitive, which is the whole point of the relaxation.
+    #[cfg(feature = "npy")]
+    #[test]
+    fn a_npy_spec_claiming_table_over_a_plain_array_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let npy = dir.path().join("vol.npy");
+        // A plain `<f8` array — decidedly not a record dtype.
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x93NUMPY\x01\x00");
+        let header = "{'descr': '<f8', 'fortran_order': False, 'shape': (2,), }\n";
+        bytes.extend_from_slice(&(header.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(&1.0f64.to_le_bytes());
+        bytes.extend_from_slice(&2.0f64.to_le_bytes());
+        std::fs::write(&npy, &bytes).unwrap();
+
+        let spec_of = |schema: &str| {
+            format!(
+                r#"
+[collection]
+name = "npy-schema-test"
+timestamp = "{TS}"
+
+[[product]]
+name = "vol"
+role = "raw"
+schema = "{schema}"
+format = "npy"
+input = "{}"
+"#,
+                npy.display()
+            )
+        };
+        let cfg = tessera_io::WriteConfig::for_system().workers(1);
+
+        // The false claim is refused, and the message says what the file actually is.
+        let parsed = crate::spec::parse_str(&spec_of("table")).unwrap();
+        let err = run(
+            &parsed,
+            &PathBuf::from("inline-spec"),
+            &dir.path().join("out-table"),
+            &cfg,
+            1,
+        )
+        .expect_err("declaring 'table' over a plain array must be refused")
+        .to_string();
+        assert!(
+            err.contains("declares schema 'table'") && err.contains("plain"),
+            "got: {err}"
+        );
+
+        // The agnostic declaration still works on the same file.
+        let parsed = crate::spec::parse_str(&spec_of("array")).unwrap();
+        run(
+            &parsed,
+            &PathBuf::from("inline-spec"),
+            &dir.path().join("out-array"),
+            &cfg,
+            1,
+        )
+        .expect("'array' is the correct declaration for a plain dtype");
+    }
 
     // Mirrors the GE 2p record; only used to write the synthetic .h5 fixtures the engine then
     // reads through `crate::ge_hdf5::read_compound` (generic, no per-record struct).
     #[repr(C)]
     #[derive(H5Type, Clone, Copy)]
+    #[cfg(feature = "hdf5")]
     struct Rec2p {
         ms: u32,
         en: [f32; 2],
@@ -836,6 +1430,7 @@ mod tests {
         vtx: [f32; 3],
     }
 
+    #[cfg(feature = "hdf5")]
     fn write_synth_2p(path: &std::path::Path, n: usize, dataset: &str) {
         let recs: Vec<Rec2p> = (0..n)
             .map(|k| Rec2p {
@@ -856,6 +1451,7 @@ mod tests {
     }
 
     /// Write a tiny `.toml` spec with two `hdf-compound` products + a derived_from edge.
+    #[cfg(feature = "hdf5")]
     fn write_spec(spec_path: &std::path::Path, h5_a: &std::path::Path, h5_b: &std::path::Path) {
         // The spec's `name` + `timestamp` are deterministic — re-runs must reproduce identity.
         let s = format!(
@@ -892,6 +1488,7 @@ streaming = "batch"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn failed_member_leaves_no_orphans_or_partial_collection() {
         // Atomicity (#302): a mid-run failure must leave `out_dir` with NO orphaned `.tsra`, NO
         // partial `collection.json`, and no leftover staging dir.
@@ -960,6 +1557,7 @@ streaming = "batch"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn run_synthetic_spec_seals_a_collection_chain_verifies_and_is_deterministic() {
         let dir = tempfile::tempdir().unwrap();
         let h5_a = dir.path().join("a.h5");
@@ -1048,11 +1646,41 @@ streaming = "batch"
             assert_eq!(a.manifest_hash, b.manifest_hash);
             assert_eq!(a.derived_from, b.derived_from);
         }
-        // and collection.json was written.
-        assert!(out.join("collection.json").exists());
+        // and collection.json was written, like every member manifest, as the ADR-0066 stored
+        // pair: its JCS bytes, with collection.seal = blake3 of exactly those bytes beside it.
+        let stored = |bytes: &[u8], seal: &[u8], what: &str| {
+            let object = tessera_core::canonical::check_canonical(bytes)
+                .unwrap_or_else(|e| panic!("{what} is not its own JCS form: {e}"));
+            assert!(
+                object.get("manifest_hash").is_none(),
+                "{what}: seal in band"
+            );
+            assert_eq!(seal, tessera_core::hash::digest(bytes).as_bytes(), "{what}");
+        };
+        stored(
+            &std::fs::read(out.join("collection.json")).unwrap(),
+            &std::fs::read(out.join("collection.seal")).unwrap(),
+            "collection.json",
+        );
+        let mut members = 0;
+        for e in std::fs::read_dir(&out).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "tsra") {
+                let r = tessera_io::Reader::open(&p).unwrap();
+                let seal = r.manifest().manifest_hash.clone().unwrap();
+                stored(
+                    r.manifest_json().as_bytes(),
+                    seal.as_bytes(),
+                    &p.display().to_string(),
+                );
+                members += 1;
+            }
+        }
+        assert_eq!(members, coll.members.len(), "every member was checked");
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn streaming_auto_above_threshold_takes_the_stream_path() {
         // Threshold of 1 byte forces 'auto' to pick streaming. Path equivalence with the batch
         // path is proven by the existing ge_hdf5 byte-identical test
@@ -1096,6 +1724,7 @@ streaming = "auto"
     }
 
     #[test]
+    #[cfg(feature = "hdf5")]
     fn spec_product_metadata_is_applied_and_overrides_defaults() {
         // A listmode product defaults coincidence_mode to "prompt-coincidence"; the spec's
         // [product.metadata] must OVERRIDE that and add arbitrary fields — on BOTH the batch and the
@@ -1173,10 +1802,13 @@ metadata = {{ coincidence_mode = "singles", site = "anvil" }}
         }
     }
 
-    /// ADR-0058 through-line (#342/#324): a derived product **inherits** schema-flagged identity
-    /// from its parent on BOTH the batch and streaming paths, an explicit child value wins, and the
-    /// raw records a **generation** recipe + external **producer** identity that ride the seal.
+    /// ADR-0058 through-line (#342/#324/#416): a derived product **inherits** schema-flagged
+    /// identity from its parent on BOTH the batch and streaming paths, an explicit child value wins,
+    /// and a **generation** recipe + external **producer** identity ride the seal on BOTH paths —
+    /// the batch raw records one, and so does the streamed derived (#416: the streaming path used to
+    /// drop them silently).
     #[test]
+    #[cfg(feature = "hdf5")]
     fn derived_inherits_identity_and_raw_records_generation() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("raw.h5");
@@ -1233,6 +1865,13 @@ streaming = "stream"
 [product.metadata]
 coincidence_mode = "prompt-coincidence"
 patient_id = "OVERRIDE"
+[product.generation.config]
+tof_cal_ref = "cal-2024-01"
+seed = 7
+[product.producer]
+tool = "coincidence-sorter"
+version = "1.4"
+git_commit = "0855f5f"
 "#,
             a = a.display(),
             b = b.display()
@@ -1243,9 +1882,9 @@ patient_id = "OVERRIDE"
         // threshold = 1 so the explicit `streaming = "stream"` product really streams.
         let coll = run(&parsed, &PathBuf::from("inline-spec"), &out, &cfg, 1).unwrap();
         let mani = |i: usize| {
-            let path = out.join(format!(
-                "{}.tsra",
-                coll.members[i].reference.replace([':', '/'], "_")
+            let path = out.join(member_filename(
+                &coll.members[i].reference,
+                MemberKind::Product,
             ));
             tessera_io::Reader::open(&path).unwrap().manifest().clone()
         };
@@ -1298,5 +1937,28 @@ patient_id = "OVERRIDE"
             Some(&serde_json::json!("OVERRIDE")),
             "an explicit child value wins over the inherited one"
         );
+
+        // #416: the spec's recipe + producer must ride the STREAMING seal too. The streaming writer
+        // has no post-build re-seal hook, so these are declared on the `WriteSession` before the
+        // first block commits — a regression here is silent provenance loss on exactly the large
+        // acquisitions that select the streaming path.
+        let gs = der_stream
+            .generation
+            .as_ref()
+            .expect("streamed product must carry its spec's generation record");
+        assert_eq!(
+            gs.config.get("tof_cal_ref"),
+            Some(&serde_json::json!("cal-2024-01")),
+            "streaming path seals the spec's [product.generation.config]"
+        );
+        assert_eq!(gs.config.get("seed"), Some(&serde_json::json!(7)));
+        match der_stream.producer.as_ref().expect("streamed producer") {
+            tessera_core::ProducerRef::Structured(p) => {
+                assert_eq!(p.tool, "coincidence-sorter");
+                assert_eq!(p.version, "1.4");
+                assert_eq!(p.git_commit.as_deref(), Some("0855f5f"));
+            }
+            other => panic!("expected a structured producer, got {other:?}"),
+        }
     }
 }

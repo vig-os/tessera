@@ -28,8 +28,10 @@ signing and cloud/FAIR distribution *around* them — see the capability compari
 
 ## Install
 
-Tessera's one native dependency is **libhdf5** (used only to *read* vendor acquisitions at ingest). How
-you get it decides which install path fits. In order of least-effort-for-a-user first:
+Source builds omit DICOM and HDF5 by default and need no **libhdf5**. Enable `dicom` and `hdf5`
+individually, or `full` for every ingest decoder. `static-hdf5` implies `hdf5` and bundles libhdf5.
+The default generic features are `arrow`, `parquet`, `csv`, `npy` and `npz` in `tessera-ingest`.
+Release binaries and the Nix `tessera` package include every decoder (`full`):
 
 **1. Prebuilt binary (recommended)** — self-contained `tessera`, HDF5 bundled in, zero system deps.
 Published to [GitHub Releases](https://github.com/vig-os/tessera/releases) by
@@ -49,14 +51,14 @@ Needs **CMake + a C compiler** (and a few minutes). Works on any distro, includi
 (Fedora / RHEL / SUSE / nix):
 
 ```bash
-cargo install --git https://github.com/vig-os/tessera --features static-hdf5 tessera-cli
+cargo install --git https://github.com/vig-os/tessera --features full,static-hdf5 tessera-cli
 ```
 
 **3. From source, system HDF5 (fastest dev build)** — links a libhdf5 already on the box via
-`pkg-config`. This is the default (no `static-hdf5` feature):
+`pkg-config`. Enable `full` without `static-hdf5`:
 
 ```bash
-cd tessera && cargo build --release -p tessera-cli    # needs libhdf5 + pkg-config installed
+cd tessera && cargo build --release -p tessera-cli --features full    # needs libhdf5 + pkg-config installed
 ```
 
 **4. Nix (run, or install onto PATH)** — the flake exposes `tessera` as a package; nix supplies the
@@ -66,6 +68,12 @@ whole runtime closure (incl. libhdf5), so nothing is vendored and builds are rep
 nix run     github:vig-os/tessera -- inspect study.tsra   # run without installing
 nix profile install github:vig-os/tessera                 # put `tessera` on PATH
 ```
+
+The flake also exposes `tessera-lean`, built without HDF5.
+
+The Nix package and development shell support Linux and Apple Silicon (`aarch64-darwin`).
+Intel macOS (`x86_64-darwin`) is unsupported by the pinned nixpkgs; see
+[#545](https://github.com/vig-os/tessera/issues/545).
 
 **5. Nix dev shell (contributors)** — pins the whole toolchain + native deps (hdf5/zstd/…):
 
@@ -110,13 +118,17 @@ tessera ls   corpus/files/listmode_events.tsra events
 
 # Read a table column → CSV: a preview, or the whole column, or a row range
 tessera read corpus/files/listmode_events.tsra events -c e0 --limit 5    # preview
-tessera read corpus/files/listmode_events.tsra events -c e0 --all > e0.csv
+tessera read corpus/files/listmode_events.tsra events -c e0 > e0.csv     # redirected = every row
 tessera read corpus/files/listmode_events.tsra events -c e0 --rows 0:100 # a slice
 
 # Look at an array without decoding the whole volume
 tessera stats   corpus/files/recon_int16.tsra volume              # shape · dtype · codec · min/max/mean
 tessera slice   corpus/files/recon_int16.tsra volume --index "32,:,:"   # one plane → CSV
 tessera project corpus/files/recon_int16.tsra volume --axis z --mode max  # MIP → CSV
+tessera slice   corpus/files/recon_int16.tsra volume --index "32,:,:" --format npy > plane.npy
+tessera project corpus/files/recon_int16.tsra volume --axis z --format png > mip.png  # preview
+# At a terminal these print a 20-row preview; redirected or piped they emit everything.
+# `--format json` adds shape/dtype; `npy` is lossless, `png` a lossy 8-bit preview.
 # (Prefer NumPy/DataFrames? the `tessera` Python package returns np.ndarray / polars / pyarrow.)
 
 # Ingest a vendor acquisition (normalise at the door), or a declarative multi-product spec

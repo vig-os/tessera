@@ -1,0 +1,32 @@
+Disabled vendor decoders report their Cargo features before reading input.
+
+```console
+$ tessera ingest ge-hdf5 absent.h5 out.tsra --name off --timestamp 2024-01-01T00:00:00Z
+? 3
+error: backend 'hdf-compound' is not compiled into this build.
+...
+    cargo install tessera-cli --features full
+  Vendor features: dicom (DICOM), hdf5 (HDF5).
+...
+```
+
+```console
+$ tessera bench compare
+? 3
+error: backend 'hdf5' is not compiled into this build.
+...
+    cargo install tessera-cli --features full
+  Vendor features: dicom (DICOM), hdf5 (HDF5).
+...
+```
+
+```console
+$ tessera bench write --input absent.h5
+? 3
+error: backend 'hdf-compound' is not compiled into this build.
+...
+    cargo install tessera-cli --features full
+  Vendor features: dicom (DICOM), hdf5 (HDF5).
+...
+```
+
