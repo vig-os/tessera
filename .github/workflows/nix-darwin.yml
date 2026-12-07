@@ -1,0 +1,63 @@
+name: Nix Darwin
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'tessera/Cargo.lock'
+      - 'tessera/**/Cargo.toml'
+      - '.github/workflows/nix-darwin.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'tessera/Cargo.lock'
+      - 'tessera/**/Cargo.toml'
+      - '.github/workflows/nix-darwin.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-darwin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  build:
+    name: Nix aarch64-darwin
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa  # v23
+      - name: Assert Apple Silicon
+        run: test "$(nix eval --impure --raw --expr builtins.currentSystem)" = aarch64-darwin
+      - name: Build package
+        run: nix build -L .#tessera
+      - name: Enter development shell
+        run: nix develop -c cargo --version
+      - name: Check development shell HDF5 root
+        run: |
+          nix develop -c sh -eu -c '
+            test -f "$HDF5_DIR/include/H5pubconf.h"
+            test -f "$HDF5_DIR/lib/libhdf5.dylib"
+          '
+      - name: Smoke test and inspect HDF5 linkage
+        run: |
+          result/bin/tessera --version
+          otool -L result/bin/tessera
+          otool -L result/bin/tessera | awk '
+            /libhdf5/ {
+              found = 1
+              if ($1 !~ /^\/nix\/store\//) exit 1
+            }
+            END { if (!found) exit 1 }
+          '

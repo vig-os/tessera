@@ -1,18 +1,19 @@
 # Installing Tessera
 
-Tessera has exactly one native dependency: **libhdf5**, and it is used only to *read* vendor
-acquisitions (GE listmode, DICOM-adjacent HDF5) at ingest time. Everything Tessera *writes* is
-re-encoded to Zarr + [`pcodec`](https://github.com/mwlon/pcodec) (arrays) or
-[Vortex](https://github.com/spiraldb/vortex) (tables). That single fact drives both the install choices
-below and why the bundled-HDF5 options are safe.
+Default source builds need no libhdf5 and omit the vendor decoders. Enable `dicom` for DICOM or
+`hdf5` for HDF5; `full` includes every ingest decoder. Release binaries and the Nix `tessera` package
+select `full`. `static-hdf5` implies `hdf5` and bundles libhdf5; use `full,static-hdf5` to include
+DICOM as well. The generic `arrow`, `parquet`, `csv`, `npy` and `npz` lanes remain enabled by default.
+Everything Tessera writes is re-encoded to Zarr + pcodec (arrays) or Vortex (tables).
 
 ## Which path?
 
 | Path | Needs on the box | Best for |
 | --- | --- | --- |
 | Prebuilt binary | nothing | end users |
-| `cargo install --features static-hdf5` | CMake + C compiler | source installs, any distro |
-| `cargo build` (default) | system libhdf5 + pkg-config | day-to-day development |
+| `cargo install --features full,static-hdf5` | CMake + C compiler | source installs, any distro |
+| `cargo build` (default) | no libhdf5 | generic-format source builds |
+| `cargo build --features full` | system libhdf5 + pkg-config | all-decoder development |
 | `nix run` / `nix profile install` | nix | nix users |
 | Nix dev shell | nix | contributors |
 
@@ -32,14 +33,14 @@ Or `cargo binstall tessera-cli` (reads the same release artifacts), or download 
 > The first release (`0.1.0-alpha.1`) is staged but deliberately **held** while the format settles;
 > see `release-plz.toml`. Until it is cut, build from source with one of the paths below.
 
-### 2. From source, self-contained (`static-hdf5`)
+### 2. From source, self-contained (`full,static-hdf5`)
 
 Builds a private libhdf5 from vendored source ([`hdf5-metno-src`](https://crates.io/crates/hdf5-metno-src),
 HDF5 2.2.0) and links it statically — so the resulting binary needs **no** system HDF5. The build host
 needs **CMake, a C compiler, and `make`** (and a few extra minutes to compile HDF5 once):
 
 ```bash
-cargo install --git https://github.com/vig-os/tessera --features static-hdf5 tessera-cli
+cargo install --git https://github.com/vig-os/tessera --features full,static-hdf5 tessera-cli
 ```
 
 This path works on every distribution, including `lib64`-layout ones (Fedora / RHEL / SUSE / nix) where
@@ -47,16 +48,16 @@ CMake installs the archive to `lib64` rather than `lib`. (Tessera's `tessera-ing
 the `lib64` search path explicitly, working around an upstream `hdf5-metno-sys` assumption that the
 archive is always under `lib`.)
 
-### 3. From source, system HDF5 (default, fastest dev build)
+### 3. From source, system HDF5 (`full`, fastest all-decoder build)
 
-The default build (no `static-hdf5` feature) links a libhdf5 that is already installed, discovered via
+A `full` build without `static-hdf5` links a libhdf5 that is already installed, discovered via
 `pkg-config`. This is what you want while developing — it skips the multi-minute HDF5 compile:
 
 ```bash
 # Debian/Ubuntu: apt-get install libhdf5-dev pkg-config
 # Fedora:        dnf install hdf5-devel pkgconf-pkg-config
 # macOS:         brew install hdf5 pkg-config
-cd tessera && cargo build --release -p tessera-cli
+cd tessera && cargo build --release -p tessera-cli --features full
 ```
 
 ### 4. Nix (run, or install onto PATH)
@@ -70,6 +71,12 @@ nix run     github:vig-os/tessera -- inspect study.tsra   # run without installi
 nix profile install github:vig-os/tessera                 # put `tessera` on PATH
 nix build   github:vig-os/tessera#wheel                   # the reproducible Python wheel (below)
 ```
+
+The `tessera-lean` package omits both vendor decoders and builds without libhdf5.
+
+The Nix package and development shell support Linux and Apple Silicon (`aarch64-darwin`).
+Intel macOS (`x86_64-darwin`) is unsupported by the pinned nixpkgs; see
+[#545](https://github.com/vig-os/tessera/issues/545).
 
 ### 5. Nix dev shell (contributors)
 
