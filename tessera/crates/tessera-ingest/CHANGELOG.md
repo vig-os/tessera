@@ -11,15 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fallible declared-root, locked-edge, closure and version-free package-selector resolution (#1064, part 1).
   Unresolved or ambiguous packages return typed refusals; parse errors identify caller-supplied manifest paths.
-  Decoder/classification wiring and removal of legacy fallback paths remain #1064 part 2.
+  Decoder/classification wiring and removal of legacy fallback paths remain #1064 part 2c.
 
 ### Changed
+
+- **Breaking (Rust API):** `declared_lane_roots` returns `KeyedRoots` containing `(dependency_key, &Pkg)`
+  pairs instead of package references (#1064, part 2b). Migrate root traversal to `map(|(_, pkg)| *pkg)`;
+  retain the keys when constructing selector roots. Renamed keys use manifest version requirements to
+  distinguish the owner's locked edges; zero or multiple matches return `DecoderResolution` (`RuleRefusal`).
+  Bare package selectors still retain every copy; otherwise a unique dependency key selects its root.
+  Key/package-name collisions refuse. No existing pre-images, decoder digests or corpus hashes change.
+  Part 2c will wire compiled decoding and the gate, remove legacy fallbacks, and prove refusal propagation.
 
 - **Breaking (Rust API):** decoder `version`, `feature_preimage`, `feature_digest`, `to_value` and
   `record_into`, plus `backends::backend_version`, return `tessera_core::Result` around their prior values
   (#1064, part 2a). Migrate callers with `?` before inspecting `Option` or using the returned value.
   Resolution refusals propagate to sealing and `info`; the current resolution and all sealed bytes are unchanged.
-  Part 2b will wire declared roots and resolved identities, remove legacy fallbacks and support renamed keys.
+  Part 2c will wire declared roots and resolved identities and remove legacy fallbacks.
 
 - **Breaking (Rust API):** `Pkg::deps` now contains source-qualified `Edge` values instead of tuples (#1064).
   Migrate `(name, version)` destructuring/construction to `Edge { name, version, source }`.

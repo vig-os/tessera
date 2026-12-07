@@ -466,9 +466,8 @@ pub fn resolve_edge<'a>(pkgs: &'a [Pkg], edge: &Edge) -> tessera_core::Result<&'
 }
 
 /// Resolve a package by name and optional locked version; ambiguity includes different sources.
-/// `resolve(name, Some(version))` returns `None` when several sources share that name/version.
-/// This compatibility API discards refusal details. Its removal and decoder error propagation
-/// belong to #1064 part 2; new callers use [`resolve_edge`].
+/// Returns `None` for a missing identity or a name/version pair shared by several sources.
+/// Use [`resolve_edge`] to retain typed refusal details.
 pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option<&'a Pkg> {
     resolve_edge(
         pkgs,
@@ -526,26 +525,27 @@ pub fn closure<'a>(pkgs: &'a [Pkg], roots: &[String]) -> Vec<&'a Pkg> {
     seen
 }
 
+/// Resolved roots retaining their manifest dependency keys, including aliases of the same identity.
+pub type KeyedRoots<'a> = Vec<(String, &'a Pkg)>;
+
 /// Resolve version-free dependency keys from optional feature roots and declared non-optional roots.
 ///
-/// Declarations live in `[package.metadata.tessera.decode-roots]`, keyed by existing capability feature.
-/// Dependency aliases and `workspace = true` are resolved through the member/workspace manifests and
-/// the member package's locked edges. Version requirements are never used as identity selectors.
-/// Missing dependencies, malformed declarations and ambiguous locked edges are typed refusals.
-/// If several member edges name one package, this helper refuses rather than guessing which alias
-/// owns which edge, including owners depending on multiple versions of the same package.
-/// Cargo.lock does not preserve aliases; supporting renamed keys for these owners is #1064 part 2.
-/// Manifest paths are supplied by the caller and identify parse errors without reading files.
+/// Declarations live in `[package.metadata.tessera.decode-roots]`, keyed by capability feature.
+/// Workspace dependencies inherit their package name and version requirement from the workspace.
+/// Manifest version requirements distinguish renamed keys against the owner's locked edges; lane
+/// selectors never contain versions. Zero or multiple matching identities return `DecoderResolution`
+/// naming the package. In particular, overlapping requirements cannot identify an alias uniquely:
+/// Cargo.lock records package edges, not dependency keys. Source-qualified edges retain their source.
+/// Manifest paths identify parse errors. Duplicate keys are removed; distinct aliases are retained.
 ///
-/// This helper is not yet wired into lane classification or the compiled decoder cache. That wiring
-/// and removal of the legacy fallback paths belong to #1064 part 2.
+/// Compiled decoder/gate wiring and legacy fallback removal remain #1064 part 2c.
 pub fn declared_lane_roots<'a>(
     cargo_toml: &str,
     workspace_toml: &str,
     member_path: &std::path::Path,
     workspace_path: &std::path::Path,
     pkgs: &'a [Pkg],
-) -> tessera_core::Result<Vec<(String, Vec<&'a Pkg>)>> {
+) -> tessera_core::Result<Vec<(String, KeyedRoots<'a>)>> {
     let parse = |s: &str, path: &std::path::Path| {
         s.parse::<toml::Value>()
             .map_err(|e| refusal(&path.display().to_string(), &e.to_string()))
@@ -623,20 +623,35 @@ pub fn declared_lane_roots<'a>(
                 .get("package")
                 .and_then(toml::Value::as_str)
                 .unwrap_or(&key);
-            let edges: Vec<_> = owner
-                .deps
-                .iter()
-                .filter(|edge| edge.name == package)
-                .collect();
-            if edges.len() != 1 {
+            let requirement = match dep.get("version") {
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| refusal(package, "version must be a string"))?,
+                ),
+                None => dep.as_str(),
+            };
+            let requirement = requirement
+                .map(semver::VersionReq::parse)
+                .transpose()
+                .map_err(|e| refusal(package, &e.to_string()))?;
+            let mut matches = Vec::new();
+            for edge in owner.deps.iter().filter(|edge| edge.name == package) {
+                let p = resolve_edge(pkgs, edge)?;
+                let version = semver::Version::parse(&p.version)
+                    .map_err(|e| refusal(package, &e.to_string()))?;
+                if requirement.as_ref().is_none_or(|r| r.matches(&version)) {
+                    matches.push(p);
+                }
+            }
+            if matches.len() != 1 {
                 return Err(refusal(
                     package,
                     "dependency key does not identify exactly one locked edge",
                 ));
             }
-            let root = resolve_edge(pkgs, edges[0])?;
-            if !roots.contains(&root) {
-                roots.push(root);
+            if !roots.iter().any(|(existing, _)| existing == &key) {
+                roots.push((key, matches[0]));
             }
         }
         roots.sort();
@@ -648,11 +663,12 @@ pub fn declared_lane_roots<'a>(
 
 /// Resolve a version-free package name or root-keyed edge path inside a lane's candidate set.
 ///
-/// A bare name selects every reachable copy, preserving existing lane declarations. `root/child/leaf`
+/// A bare package name selects every reachable copy. Otherwise a unique dependency key selects its
+/// root; a key colliding with a different package name refuses. `root/child/leaf`
 /// starts at a manifest dependency key and follows named locked edges, each of which must be unique.
 /// Literal versions/sources are invalid; bumps change locked identities without changing selectors.
 /// Roots are supplied with their manifest dependency keys; names after the first slash are package
-/// names, since Cargo.lock does not retain transitive aliases. Lane-classification wiring is #1064 part 2.
+/// names, since Cargo.lock does not retain transitive aliases. Lane-classification wiring is #1064 part 2c.
 pub fn select_packages<'a>(
     pkgs: &'a [Pkg],
     roots: &[(&str, &'a Pkg)],
@@ -672,11 +688,27 @@ pub fn select_packages<'a>(
         ));
     }
     let selected = if parts.len() == 1 {
-        candidates
+        let named = candidates
             .iter()
             .copied()
             .filter(|p| p.name == selector)
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        let keyed = roots
+            .iter()
+            .filter(|(key, _)| *key == selector)
+            .map(|(_, p)| *p)
+            .collect::<Vec<_>>();
+        if keyed.len() > 1 || (!named.is_empty() && keyed.iter().any(|p| p.name != selector)) {
+            return Err(refusal(
+                selector,
+                "dependency key is ambiguous or conflicts with a package name",
+            ));
+        }
+        if named.is_empty() {
+            keyed
+        } else {
+            named
+        }
     } else {
         let starts: Vec<_> = roots
             .iter()
@@ -868,7 +900,7 @@ source = "git+https://example.org/csv#abc"
         member: &str,
         workspace: &str,
         pkgs: &'a [Pkg],
-    ) -> tessera_core::Result<Vec<(String, Vec<&'a Pkg>)>> {
+    ) -> tessera_core::Result<Vec<(String, KeyedRoots<'a>)>> {
         declared_lane_roots(
             member,
             workspace,
@@ -878,9 +910,7 @@ source = "git+https://example.org/csv#abc"
         )
     }
 
-    #[test]
-    fn declared_non_optional_and_workspace_alias_roots_resolve() {
-        let manifest = r#"
+    const DECLARED_MEMBER: &str = r#"
 [package]
 name = "reader"
 [dependencies]
@@ -891,35 +921,44 @@ csv = ["dep:bridge"]
 [package.metadata.tessera.decode-roots]
 csv = ["text"]
 "#;
-        let workspace = r#"
+    const DECLARED_WORKSPACE: &str = r#"
 [workspace.dependencies]
 text = { package = "csv", version = "1" }
 "#;
+    #[test]
+    fn manifest_parse_errors_name_the_supplied_path() {
         let pkgs = lock_fixture();
         for (member, workspace, path) in [
-            (manifest, "[", "/repo/Cargo.toml"),
-            ("[", workspace, "/repo/crates/reader/Cargo.toml"),
+            (DECLARED_MEMBER, "[", "/repo/Cargo.toml"),
+            ("[", DECLARED_WORKSPACE, "/repo/crates/reader/Cargo.toml"),
         ] {
             assert!(matches!(declared_roots(member, workspace, &pkgs),
                 Err(tessera_core::Error::DecoderResolution { package, .. }) if package == path));
         }
-        let declared_only = manifest.replace("[\"dep:bridge\"]", "[]");
-        assert_eq!(
-            declared_roots(&declared_only, workspace, &pkgs).unwrap()[0]
-                .1
-                .len(),
-            1
-        );
-        let lanes = declared_roots(manifest, workspace, &pkgs).unwrap();
+    }
+
+    #[test]
+    fn declared_only_roots_resolve_without_optional_roots() {
+        let pkgs = lock_fixture();
+        let member = DECLARED_MEMBER.replace("[\"dep:bridge\"]", "[]");
+        let lanes = declared_roots(&member, DECLARED_WORKSPACE, &pkgs).unwrap();
+        assert_eq!(lanes[0].1.len(), 1);
+        assert_eq!(lanes[0].1[0].0, "text");
+    }
+
+    #[test]
+    fn declared_non_optional_and_workspace_alias_roots_resolve() {
+        let pkgs = lock_fixture();
+        let lanes = declared_roots(DECLARED_MEMBER, DECLARED_WORKSPACE, &pkgs).unwrap();
         assert_eq!(lanes.len(), 1);
         assert_eq!(lanes[0].0, "csv");
         assert_eq!(lanes[0].1.len(), 2);
         assert!(lanes[0]
             .1
             .iter()
-            .any(|p| p.name == "csv" && p.source.as_deref() == Some(DEFAULT_REGISTRY)));
-        let missing = manifest.replace("[\"text\"]", "[\"absent\"]");
-        let error = declared_roots(&missing, workspace, &pkgs).unwrap_err();
+            .any(|(_, p)| p.name == "csv" && p.source.as_deref() == Some(DEFAULT_REGISTRY)));
+        let missing = DECLARED_MEMBER.replace("[\"text\"]", "[\"absent\"]");
+        let error = declared_roots(&missing, DECLARED_WORKSPACE, &pkgs).unwrap_err();
         assert!(
             matches!(&error, tessera_core::Error::DecoderResolution { package, .. } if package == "absent")
         );
@@ -927,6 +966,148 @@ text = { package = "csv", version = "1" }
             error.failure_class(),
             tessera_core::error::FailureClass::RuleRefusal
         );
+    }
+
+    const RENAMED_MEMBER: &str = r#"
+[package]
+name = "reader"
+[dependencies]
+old.workspace = true
+new = { package = "csv", version = "2" }
+[features]
+csv = ["dep:old"]
+[package.metadata.tessera.decode-roots]
+csv = ["new", "old"]
+"#;
+    const RENAMED_WORKSPACE: &str =
+        "[workspace.dependencies]\nold = { package = 'csv', version = '1' }";
+
+    fn renamed_fixture(version: &str) -> Vec<Pkg> {
+        let mut pkgs = lock_fixture();
+        let mut newer = pkgs
+            .iter()
+            .find(|p| p.name == "csv" && p.source.as_deref() == Some(DEFAULT_REGISTRY))
+            .unwrap()
+            .clone();
+        newer.version = version.into();
+        pkgs.push(newer);
+        pkgs.iter_mut()
+            .find(|p| p.name == "reader")
+            .unwrap()
+            .deps
+            .push(Edge {
+                name: "csv".into(),
+                version: Some(version.into()),
+                source: Some(DEFAULT_REGISTRY.into()),
+            });
+        pkgs
+    }
+
+    #[test]
+    fn renamed_keys_resolve_multiple_versions_and_preserve_selectors() {
+        for (version, requirement) in [("2.0.0", "2"), ("3.0.0", "3")] {
+            let pkgs = renamed_fixture(version);
+            let member =
+                RENAMED_MEMBER.replace("version = \"2\"", &format!("version = {requirement:?}"));
+            let lanes = declared_roots(&member, RENAMED_WORKSPACE, &pkgs).unwrap();
+            let roots = lanes[0]
+                .1
+                .iter()
+                .map(|(key, p)| (key.as_str(), *p))
+                .collect::<Vec<_>>();
+            assert_eq!(roots.len(), 2, "duplicate old key is deduplicated");
+            let candidates =
+                resolved_closure(&pkgs, &roots.iter().map(|(_, p)| *p).collect::<Vec<_>>())
+                    .unwrap();
+            for (key, wanted) in [("old", "1.4.0"), ("new", version)] {
+                let selected = select_packages(&pkgs, &roots, &candidates, key).unwrap();
+                assert_eq!(selected.len(), 1);
+                assert_eq!(selected[0].version, wanted);
+                assert_eq!(selected[0].source.as_deref(), Some(DEFAULT_REGISTRY));
+            }
+            assert_eq!(
+                select_packages(&pkgs, &roots, &candidates, "csv")
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn distinct_keys_for_one_locked_identity_are_retained() {
+        let pkgs = renamed_fixture("2.0.0");
+        let member = RENAMED_MEMBER.replace("version = \"2\"", "version = \"1\"");
+        let lanes = declared_roots(&member, RENAMED_WORKSPACE, &pkgs).unwrap();
+        assert_eq!(lanes[0].1.len(), 2);
+        assert_ne!(lanes[0].1[0].0, lanes[0].1[1].0);
+        assert_eq!(lanes[0].1[0].1, lanes[0].1[1].1);
+    }
+
+    #[test]
+    fn renamed_root_refuses_a_source_ambiguous_locked_edge() {
+        let mut pkgs = renamed_fixture("2.0.0");
+        pkgs.iter_mut().find(|p| p.name == "reader").unwrap().deps[0].source = None;
+        assert!(
+            matches!(declared_roots(RENAMED_MEMBER, RENAMED_WORKSPACE, &pkgs),
+            Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv")
+        );
+    }
+
+    #[test]
+    fn overlapping_renamed_key_requirements_refuse_ambiguous_locked_edges() {
+        let pkgs = renamed_fixture("2.0.0");
+        let member = RENAMED_MEMBER.replace("version = \"2\"", "version = \"*\"");
+        let error = declared_roots(&member, RENAMED_WORKSPACE, &pkgs).unwrap_err();
+        assert!(
+            matches!(&error, tessera_core::Error::DecoderResolution { package, .. } if package == "csv")
+        );
+        assert_eq!(
+            error.failure_class(),
+            tessera_core::error::FailureClass::RuleRefusal
+        );
+    }
+
+    #[test]
+    fn invalid_or_unmatched_manifest_versions_and_invalid_locked_versions_refuse() {
+        let pkgs = renamed_fixture("2.0.0");
+        for replacement in ["version = 'invalid'", "version = 2", "version = '4'"] {
+            let member = RENAMED_MEMBER.replace("version = \"2\"", replacement);
+            assert!(matches!(declared_roots(&member, RENAMED_WORKSPACE, &pkgs),
+                Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv"));
+        }
+        let mut broken = pkgs;
+        for p in &mut broken {
+            if p.version == "2.0.0" {
+                p.version = "invalid".into();
+            }
+            for edge in &mut p.deps {
+                if edge.version.as_deref() == Some("2.0.0") {
+                    edge.version = Some("invalid".into());
+                }
+            }
+        }
+        assert!(
+            matches!(declared_roots(RENAMED_MEMBER, RENAMED_WORKSPACE, &broken),
+            Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv")
+        );
+    }
+
+    #[test]
+    fn selector_keys_refuse_collisions_and_ambiguous_keys() {
+        let pkgs = lock_fixture();
+        let owner = resolve(&pkgs, "reader", None).unwrap();
+        let candidates = resolved_closure(&pkgs, &[owner]).unwrap();
+        let bridge = resolve(&pkgs, "bridge", None).unwrap();
+        assert!(select_packages(&pkgs, &[("csv", bridge)], &candidates, "csv").is_err());
+        assert!(select_packages(
+            &pkgs,
+            &[("input", owner), ("input", bridge)],
+            &candidates,
+            "input"
+        )
+        .is_err());
+        assert!(select_packages(&pkgs, &[("input", owner)], &[], "input").is_err());
     }
 
     #[test]

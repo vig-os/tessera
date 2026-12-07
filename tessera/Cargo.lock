@@ -6862,6 +6862,7 @@ dependencies = [
  "hdf5-metno",
  "hdf5-metno-sys",
  "parquet",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
