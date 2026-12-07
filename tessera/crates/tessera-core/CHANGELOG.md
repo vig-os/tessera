@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Error::CoordinatorBusy` (`Conflict`) and `Error::InvalidCommitDomain` (`StoreDamaged`) support ADR-0070 P1.
+
 - `Error::DecoderResolution` reports missing, malformed or ambiguous decoder package resolution (#1064),
   classified as `FailureClass::RuleRefusal`.
 
