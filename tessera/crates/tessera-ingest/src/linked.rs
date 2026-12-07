@@ -77,15 +77,21 @@ static RESOLUTION: LazyLock<Option<Resolution>> = LazyLock::new(|| {
     Some(Resolution { pkgs, preimages })
 });
 
+/// The result boundary prepares typed refusal propagation for #1064 part 2b; this slice preserves
+/// the legacy lookup and pre-image derivation, including their absence semantics.
+///
 /// The version `krate` resolved to in this build, or `None` with no workspace lockfile — or when the name
 /// is ambiguous (two versions locked), which [`resolve`] refuses to guess.
-pub(crate) fn version_of(krate: &str) -> Option<&'static str> {
-    let r = RESOLUTION.as_ref()?;
-    resolve(&r.pkgs, krate, None).map(|p| p.version.as_str())
+pub(crate) fn version_of(krate: &str) -> tessera_core::Result<Option<&'static str>> {
+    Ok(RESOLUTION
+        .as_ref()
+        .and_then(|r| resolve(&r.pkgs, krate, None).map(|p| p.version.as_str())))
 }
 
 /// The `v2;pins=…` pre-image of the ingest lane named by its Cargo feature (`parquet`, `arrow`, `csv`,
 /// `npz`), or `None` with no workspace lockfile or for a lane with no third-party decode path.
-pub(crate) fn preimage_of(lane: &str) -> Option<&'static str> {
-    RESOLUTION.as_ref()?.preimages.get(lane).map(String::as_str)
+pub(crate) fn preimage_of(lane: &str) -> tessera_core::Result<Option<&'static str>> {
+    Ok(RESOLUTION
+        .as_ref()
+        .and_then(|r| r.preimages.get(lane).map(String::as_str)))
 }

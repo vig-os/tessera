@@ -64,10 +64,14 @@ fn every_sealed_decoder_triple_matches_this_checkouts_resolution() {
 
     for d in ALL {
         let Some((root, lane)) = lane_of(d) else {
-            assert!(d.feature_preimage().is_none(), "{} is in-tree", d.name);
+            assert!(
+                d.feature_preimage().unwrap().is_none(),
+                "{} is in-tree",
+                d.name
+            );
             continue;
         };
-        let sealed = d.to_value();
+        let sealed = d.to_value().unwrap();
 
         let want_version = root.map(|r| format!("={}", locked_version(&pkgs, r)));
         assert_eq!(
@@ -84,7 +88,7 @@ fn every_sealed_decoder_triple_matches_this_checkouts_resolution() {
             .1;
         let want_preimage = lane_preimage(&lock, lane, roots).expect("a third-party lane has pins");
         assert_eq!(
-            d.feature_preimage(),
+            d.feature_preimage().unwrap(),
             Some(want_preimage.as_str()),
             "{}: the sealed feature pre-image names decoders this checkout does not link",
             d.name
@@ -110,7 +114,7 @@ fn tessera_info_reports_the_versions_this_checkout_links() {
     }
     for (backend, krate) in rows {
         assert_eq!(
-            backend_version(backend),
+            backend_version(backend).unwrap(),
             Some(locked_version(&pkgs, krate)),
             "`tessera info` would report a {krate} this checkout does not link (backend {backend})"
         );
@@ -126,9 +130,9 @@ fn the_sealed_parquet_version_is_the_linked_parquets_own() {
         .strip_prefix("parquet-rs version ")
         .expect("parquet's created_by shape");
     assert_eq!(
-        Decoder::PARQUET.to_value()["version"],
+        Decoder::PARQUET.to_value().unwrap()["version"],
         format!("={linked}"),
         "the seal names a parquet other than the one linked into this binary"
     );
-    assert_eq!(backend_version("parquet").as_deref(), Some(linked));
+    assert_eq!(backend_version("parquet").unwrap().as_deref(), Some(linked));
 }

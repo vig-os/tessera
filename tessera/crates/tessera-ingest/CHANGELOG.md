@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (Rust API):** decoder `version`, `feature_preimage`, `feature_digest`, `to_value` and
+  `record_into`, plus `backends::backend_version`, return `tessera_core::Result` around their prior values
+  (#1064, part 2a). Migrate callers with `?` before inspecting `Option` or using the returned value.
+  Resolution refusals propagate to sealing and `info`; the current resolution and all sealed bytes are unchanged.
+  Part 2b will wire declared roots and resolved identities, remove legacy fallbacks and support renamed keys.
+
 - **Breaking (Rust API):** `Pkg::deps` now contains source-qualified `Edge` values instead of tuples (#1064).
   Migrate `(name, version)` destructuring/construction to `Edge { name, version, source }`.
   `resolve(name, Some(version))` now returns `None` for ambiguous name/version pairs instead of the first match.

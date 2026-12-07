@@ -468,7 +468,7 @@ pub fn to_table_product(
         "source_format",
         serde_json::Value::String(opts.source_format.to_string()),
     );
-    b.with_generation(opts.decoder.record_into(opts.generation.clone()));
+    b.with_generation(opts.decoder.record_into(opts.generation.clone())?);
     if !table.transforms.is_empty() {
         b.with_ingest_transform(table.transforms.clone());
     }
@@ -520,7 +520,7 @@ pub fn to_array_product(
         "source_format",
         serde_json::Value::String(opts.source_format.to_string()),
     );
-    b.with_generation(opts.decoder.record_into(opts.generation.clone()));
+    b.with_generation(opts.decoder.record_into(opts.generation.clone())?);
     if !transforms.is_empty() {
         b.with_ingest_transform(transforms.to_vec());
     }

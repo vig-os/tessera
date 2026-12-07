@@ -466,8 +466,7 @@ pub fn resolve_edge<'a>(pkgs: &'a [Pkg], edge: &Edge) -> tessera_core::Result<&'
 }
 
 /// Resolve a package by name and optional locked version; ambiguity includes different sources.
-/// `resolve(name, Some(version))` now returns `None` when several sources share that name/version;
-/// the earlier implementation returned the first match.
+/// `resolve(name, Some(version))` returns `None` when several sources share that name/version.
 /// This compatibility API discards refusal details. Its removal and decoder error propagation
 /// belong to #1064 part 2; new callers use [`resolve_edge`].
 pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option<&'a Pkg> {

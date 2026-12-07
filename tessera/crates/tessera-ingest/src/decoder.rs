@@ -155,11 +155,11 @@ impl Decoder {
         lane: Some("npz"),
     };
 
-    /// The sealed JSON form of the triple.
-    pub fn to_value(&self) -> serde_json::Value {
+    /// The sealed JSON form of the triple. Resolution errors propagate before a record is produced.
+    pub fn to_value(&self) -> tessera_core::Result<serde_json::Value> {
         let mut m = serde_json::Map::new();
         m.insert("name".into(), self.name.into());
-        if let Some(v) = self.version() {
+        if let Some(v) = self.version()? {
             // `=`-prefixed to record that this is a pin, not merely the version that happened to
             // resolve — ADR-0056 §5 requires `=` pins for exactly this reason.
             m.insert("version".into(), format!("={v}").into());
@@ -168,20 +168,21 @@ impl Decoder {
         // workspace lockfile). A digest over an empty pre-image would be identical for every such
         // build — a false claim of sameness between builds that may have resolved different decoders —
         // so absence is the honest record, exactly as it is for `version`.
-        if let Some(digest) = self.feature_digest() {
+        if let Some(digest) = self.feature_digest()? {
             m.insert("features".into(), digest.into());
         }
-        serde_json::Value::Object(m)
+        Ok(serde_json::Value::Object(m))
     }
 
     /// Insert this decoder under [`RECIPE_KEY`] into a (possibly operator-supplied) recipe bag.
     ///
+    /// Returns a resolution error without producing a partial generation.
     /// Additive: an operator's own `config` keys are preserved untouched. The engine rejects a
     /// spec-supplied `ingest_decoder` before reaching here, so this never overwrites a human claim.
-    pub fn record_into(&self, generation: Option<Generation>) -> Generation {
-        generation
+    pub fn record_into(&self, generation: Option<Generation>) -> tessera_core::Result<Generation> {
+        Ok(generation
             .unwrap_or_default()
-            .with(RECIPE_KEY, self.to_value())
+            .with(RECIPE_KEY, self.to_value()?))
     }
 }
 
@@ -191,8 +192,12 @@ impl Decoder {
     ///
     /// Read from the resolution compiled into the library unit, which cargo keys on the linked crates —
     /// so it cannot be a version some other checkout resolved into a shared target dir (#979).
-    pub fn version(&self) -> Option<&'static str> {
-        self.version_of.and_then(crate::linked::version_of)
+    /// Resolution failures propagate as [`tessera_core::Error::DecoderResolution`] (`RuleRefusal`).
+    pub fn version(&self) -> tessera_core::Result<Option<&'static str>> {
+        self.version_of
+            .map(crate::linked::version_of)
+            .transpose()
+            .map(Option::flatten)
     }
 
     /// The pre-image this lane's digest is taken over, derived from the resolution this crate was
@@ -211,17 +216,22 @@ impl Decoder {
     /// both were tried and removed: a lane that was not compiled in did not read the file, and our
     /// software version moves on every release, which would re-introduce the corpus churn ADR-0052 §1
     /// removed.
-    pub fn feature_preimage(&self) -> Option<&'static str> {
-        self.lane.and_then(crate::linked::preimage_of)
+    /// Resolution failures propagate; `Ok(None)` denotes the documented absence of a pre-image.
+    pub fn feature_preimage(&self) -> tessera_core::Result<Option<&'static str>> {
+        self.lane
+            .map(crate::linked::preimage_of)
+            .transpose()
+            .map(Option::flatten)
     }
 
     /// `blake3:` digest over [`Decoder::feature_preimage`] — the third component of the triple.
     ///
     /// Computed at runtime with the hash this crate already depends on, so the pre-image needs no
-    /// dependency beyond the ones it describes.
-    pub fn feature_digest(&self) -> Option<String> {
-        self.feature_preimage()
-            .map(|p| tessera_core::hash::digest(p.as_bytes()))
+    /// dependency beyond the ones it describes. Resolution failures propagate without producing a digest.
+    pub fn feature_digest(&self) -> tessera_core::Result<Option<String>> {
+        Ok(self
+            .feature_preimage()?
+            .map(|p| tessera_core::hash::digest(p.as_bytes())))
     }
 }
 
@@ -250,8 +260,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fallible_api_preserves_in_tree_absence_and_recipe_bytes() -> tessera_core::Result<()> {
+        assert_eq!(Decoder::NPY.version()?, None);
+        assert_eq!(Decoder::NPY.feature_preimage()?, None);
+        assert_eq!(Decoder::NPY.feature_digest()?, None);
+        let value = Decoder::NPY.to_value()?;
+        assert_eq!(value, serde_json::json!({"name": "tessera/npy"}));
+        assert_eq!(Decoder::NPY.record_into(None)?.config[RECIPE_KEY], value);
+        assert_eq!(crate::backends::backend_version("raw")?, None);
+        assert_eq!(crate::backends::backend_version("unknown")?, None);
+        Ok(())
+    }
+
+    #[test]
     fn the_triple_is_derived_and_shaped_as_the_adr_specifies() {
-        let v = Decoder::PARQUET.to_value();
+        let v = Decoder::PARQUET.to_value().unwrap();
         assert_eq!(v["name"], "arrow-rs/parquet");
         assert!(
             v["features"].as_str().unwrap().starts_with("blake3:"),
@@ -275,6 +298,7 @@ mod tests {
     fn the_preimage_names_this_lanes_decode_path() {
         let p = Decoder::PARQUET
             .feature_preimage()
+            .unwrap()
             .expect("a workspace build always emits the pre-image");
         assert!(
             p.starts_with("v2;pins="),
@@ -298,12 +322,17 @@ mod tests {
     /// path and nothing else, so adding a dependency for one lane cannot move another lane's seal.
     #[test]
     fn each_lane_pins_only_its_own_decode_path() {
-        let csv = Decoder::CSV.feature_preimage().expect("workspace build");
+        let csv = Decoder::CSV
+            .feature_preimage()
+            .unwrap()
+            .expect("workspace build");
         let ipc = Decoder::ARROW_IPC
             .feature_preimage()
+            .unwrap()
             .expect("workspace build");
         let pq = Decoder::PARQUET
             .feature_preimage()
+            .unwrap()
             .expect("workspace build");
 
         // CSV reads text through `csv` + `csv-core` + memchr's scanners. ADR-0057 §5 sketched
@@ -327,10 +356,13 @@ mod tests {
 
         // Every lane that HAS a digest must have its own. Before #477 all of them were identical,
         // which is the whole defect in one assertion.
-        let digests: std::collections::BTreeSet<String> =
-            ALL.iter().filter_map(|d| d.feature_digest()).collect();
-        let (in_tree, third_party): (Vec<&Decoder>, Vec<&Decoder>) =
-            ALL.iter().partition(|d| d.feature_preimage().is_none());
+        let digests: std::collections::BTreeSet<String> = ALL
+            .iter()
+            .filter_map(|d| d.feature_digest().unwrap())
+            .collect();
+        let (in_tree, third_party): (Vec<&Decoder>, Vec<&Decoder>) = ALL
+            .iter()
+            .partition(|d| d.feature_preimage().unwrap().is_none());
         assert_eq!(
             digests.len(),
             third_party.len(),
@@ -365,7 +397,7 @@ mod tests {
     /// `to_value()`, which IS the sealed form, so this is a statement about what lands in the file.
     #[test]
     fn a_npy_seal_names_no_third_party_decoder_and_a_npz_seal_names_zip() {
-        let npy = Decoder::NPY.to_value();
+        let npy = Decoder::NPY.to_value().unwrap();
         assert_eq!(npy["name"], "tessera/npy");
         assert!(
             npy.get("version").is_none() && npy.get("features").is_none(),
@@ -373,15 +405,15 @@ mod tests {
              release, a digest would be over an empty pre-image: {npy}"
         );
         assert!(
-            Decoder::NPY.feature_preimage().is_none(),
+            Decoder::NPY.feature_preimage().unwrap().is_none(),
             "the `.npy` lane has no decode path to pin, so it must have no pre-image either"
         );
 
-        let npz = Decoder::NPZ.to_value();
+        let npz = Decoder::NPZ.to_value().unwrap();
         assert_eq!(npz["name"], "tessera/npz");
         // Only in a workspace build is there a lockfile to derive pins from; on a crates.io build both
         // are absent, which `to_value` documents as the honest record rather than a defaulted one.
-        if let Some(p) = Decoder::NPZ.feature_preimage() {
+        if let Some(p) = Decoder::NPZ.feature_preimage().unwrap() {
             assert!(
                 p.contains("zip="),
                 "the `.npz` lane reads through the archive reader, so it must pin it: {p}"
@@ -433,6 +465,7 @@ source = "git+https://github.com/example/csv?rev=deadbeef#deadbeef"
     fn the_preimage_is_invariant_to_feature_selection_and_to_our_own_version() {
         let p = Decoder::PARQUET
             .feature_preimage()
+            .unwrap()
             .expect("a workspace build emits the pre-image");
         assert!(
             !p.contains("features="),
@@ -447,11 +480,11 @@ source = "git+https://github.com/example/csv?rev=deadbeef#deadbeef"
     #[test]
     fn recording_preserves_an_operators_own_recipe_keys() {
         let operator = Generation::default().with("energy_window", serde_json::json!([425, 650]));
-        let g = Decoder::CSV.record_into(Some(operator));
+        let g = Decoder::CSV.record_into(Some(operator)).unwrap();
         assert!(g.config.contains_key("energy_window"), "operator key kept");
         assert_eq!(g.config[RECIPE_KEY]["name"], "rust-csv");
         // And it works from nothing at all.
-        let g = Decoder::CSV.record_into(None);
+        let g = Decoder::CSV.record_into(None).unwrap();
         assert_eq!(g.config.len(), 1);
         assert!(!g.is_empty(), "a recorded decoder makes the recipe present");
     }

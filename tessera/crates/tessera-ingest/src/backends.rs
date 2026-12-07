@@ -117,30 +117,32 @@ pub fn backends_disabled() -> Vec<&'static str> {
 ///   the sealed triple.
 /// - the in-tree parsers (`nifti`, `raw`, `blob`) have no third-party decoder to name. Their version
 ///   *is* the tessera version already on the first line.
-pub fn backend_version(name: &str) -> Option<String> {
-    let linked = |krate: &str| crate::linked::version_of(krate).map(str::to_owned);
-    match name {
-        "dicom" | "dicom-series" => linked("dicom"),
+/// Resolution failures propagate as [`tessera_core::Error::DecoderResolution`] (`RuleRefusal`).
+/// `Ok(None)` retains the existing absence semantics for in-tree or unavailable version information.
+pub fn backend_version(name: &str) -> tessera_core::Result<Option<String>> {
+    let linked = |krate: &str| crate::linked::version_of(krate).map(|v| v.map(str::to_owned));
+    Ok(match name {
+        "dicom" | "dicom-series" => linked("dicom")?,
         // The generic-ingest lanes (ADR-0056 §6a). These are the same pins the sealed
         // `ingest_decoder` triple carries, so `tessera info` and a product's recipe agree by
         // construction rather than by two lists staying in sync.
         "parquet" => crate::decoder::Decoder::PARQUET
-            .version()
+            .version()?
             .map(str::to_owned),
         "arrow" => crate::decoder::Decoder::ARROW_IPC
-            .version()
+            .version()?
             .map(str::to_owned),
-        "csv" => crate::decoder::Decoder::CSV.version().map(str::to_owned),
+        "csv" => crate::decoder::Decoder::CSV.version()?.map(str::to_owned),
         // `npy` is an in-tree header parse; only the `.npz` archive reader has a third-party
         // component worth naming, and it is a container rather than a decoder of values.
-        "npz-member" => linked("zip"),
+        "npz-member" => linked("zip")?,
         #[cfg(feature = "hdf5")]
         "hdf-compound" => {
             let (major, minor, patch) = hdf5_metno::library_version();
             Some(format!("{major}.{minor}.{patch}"))
         }
         _ => None,
-    }
+    })
 }
 
 /// The backend name of a parsed spec entry.
@@ -309,13 +311,15 @@ mod tests {
     #[test]
     #[cfg(feature = "hdf5")]
     fn linked_libhdf5_version_is_reportable() {
-        let v = backend_version("hdf-compound").expect("libhdf5 is linked, so it has a version");
+        let v = backend_version("hdf-compound")
+            .unwrap()
+            .expect("libhdf5 is linked, so it has a version");
         assert!(
             v.split('.').count() == 3 && v.starts_with(|c: char| c.is_ascii_digit()),
             "expected a major.minor.patch libhdf5 version, got '{v}'"
         );
         assert_eq!(
-            backend_version("raw"),
+            backend_version("raw").unwrap(),
             None,
             "in-tree parsers have no decoder"
         );
