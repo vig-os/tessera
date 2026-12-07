@@ -1,0 +1,97 @@
+use std::ops::Range;
+
+use tessera_core::{Error, Result};
+
+use super::ScanOptions;
+use crate::LogicalTableView;
+
+/// One contiguous row-group run in one block of the supplied logical table.
+///
+/// The product is implicit in the view used to plan. Row offsets are block-local,
+/// half-open, and aligned to the 65,536-row grid except for the block's final end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanUnit {
+    /// Manifest block name, in logical table order.
+    pub block: String,
+    /// Block-local rows, covering at most one configured window.
+    pub rows: Range<u64>,
+}
+
+/// Ordered work and contiguous partition assignments, derived only from manifest metadata.
+///
+/// Space is proportional to the number of windows. No payload is opened or decoded;
+/// no statistics pruning or integrity verification is performed. Units preserve table
+/// order within each partition; concurrent partitions promise no global output order.
+#[derive(Debug)]
+pub struct ScanPlan {
+    options: ScanOptions,
+    units: Vec<ScanUnit>,
+    partitions: Vec<Range<usize>>,
+}
+
+impl ScanPlan {
+    /// Validated options captured when this plan was built.
+    pub fn options(&self) -> &ScanOptions {
+        &self.options
+    }
+
+    /// Work units in logical block order, then ascending block-local row order.
+    pub fn units(&self) -> &[ScanUnit] {
+        &self.units
+    }
+
+    /// Nonempty contiguous ranges into [`Self::units`], balanced by unit count.
+    ///
+    /// Count is `min(target_partitions, max_partitions, units.len())`.
+    /// Empty input has no units and no partitions.
+    pub fn partitions(&self) -> &[Range<usize>] {
+        &self.partitions
+    }
+}
+
+impl LogicalTableView {
+    /// Plan windows and capped partitions using manifest row counts alone.
+    ///
+    /// A window must be a multiple of 65,536 rows; otherwise returns
+    /// [`Error::ScanOptions`]. No reader is required, so this cannot read payloads
+    /// or decode data. Empty blocks contribute no units. Index pruning is #666 step 3.
+    pub fn plan_scan(&self, options: &ScanOptions) -> Result<ScanPlan> {
+        let window = options.budget.rows_per_window.get();
+        if !window.is_multiple_of(crate::table::ROWS_PER_GROUP) {
+            return Err(Error::ScanOptions {
+                field: "rows_per_window",
+                reason: "must be a multiple of 65,536",
+            });
+        }
+        let mut units = Vec::new();
+        for (index, block) in self.block_names().iter().enumerate() {
+            let rows = self.block_rows(index).unwrap();
+            let mut start = 0;
+            while start < rows {
+                let end = start + (rows - start).min(window as u64);
+                units.push(ScanUnit {
+                    block: block.clone(),
+                    rows: start..end,
+                });
+                start = end;
+            }
+        }
+        let count = options
+            .target_partitions
+            .get()
+            .min(options.budget.max_partitions.get())
+            .min(units.len());
+        let mut partitions = Vec::with_capacity(count);
+        let mut start = 0;
+        for p in 0..count {
+            let len = units.len() / count + usize::from(p < units.len() % count);
+            partitions.push(start..start + len);
+            start += len;
+        }
+        Ok(ScanPlan {
+            options: options.clone(),
+            units,
+            partitions,
+        })
+    }
+}

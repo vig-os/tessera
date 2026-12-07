@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Metadata-only scan planning with validated window budgets and capped, ordered partitions (#1165).
+
 - Optional `pyramid` schema key and `PyramidContract` / `SampleModel` exports declare planar pyramid,
   sample, source-edge structure and recipe constraints; refusals return `Error::PyramidContract` (#1068).
 - Repository GC read leases retain snapshot objects across tasks and processes; busy GC and admission refuse explicitly.
