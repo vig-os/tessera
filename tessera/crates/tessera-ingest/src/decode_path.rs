@@ -94,7 +94,7 @@ pub struct LaneClassification {
     pub excluded: &'static [&'static str],
 }
 
-// Construct typed slices from explicit package selectors; no membership is inherited.
+/// Construct typed slices from explicit package selectors; no membership is inherited.
 macro_rules! lane {
     ($lane:literal; executed: [$($executed:literal)*]; excluded: [$($excluded:literal)*]) => {
         LaneClassification { lane: $lane, executed: &[$($executed),*], excluded: &[$($excluded),*] }
@@ -337,17 +337,19 @@ pub fn classification(lane: &str, krate: &str) -> Option<Classification> {
 
 /// One resolved package from `Cargo.lock`.
 ///
-/// Identity is `(name, version)`, never the name alone: a lockfile legitimately holds several versions of
+/// Identity is `(name, version, source)`, never the name alone: a lockfile legitimately holds several versions of
 /// one crate and they are different code. Keying by name sealed `base64=0.21.7` for a lane that depends on
 /// `base64 0.22.1` (#477 review).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pkg {
+    /// Cargo package name, after dependency renaming.
     pub name: String,
+    /// Version selected by Cargo.
     pub version: String,
     /// `registry+…` / `git+…`, or `None` for a path dependency.
     pub source: Option<String>,
-    /// `(name, version)` of each dependency; the version is present when the lockfile disambiguates.
-    pub deps: Vec<(String, Option<String>)>,
+    /// Locked dependency edges, including version/source disambiguators when Cargo emits them.
+    pub deps: Vec<Edge>,
 }
 
 impl Pkg {
@@ -401,7 +403,13 @@ pub fn parse_lock(lock: &str) -> Vec<Pkg> {
             let e = t.trim_end_matches(',').trim_matches('"');
             let mut parts = e.split_whitespace();
             if let Some(n) = parts.next() {
-                p.deps.push((n.to_owned(), parts.next().map(str::to_owned)));
+                p.deps.push(Edge {
+                    name: n.to_owned(),
+                    version: parts.next().map(str::to_owned),
+                    source: parts
+                        .next()
+                        .map(|s| s.trim_start_matches('(').trim_end_matches(')').to_owned()),
+                });
             }
         } else if let Some(v) = t.strip_prefix("name = ") {
             p.name = v.trim_matches('"').to_owned();
@@ -420,44 +428,282 @@ pub fn parse_lock(lock: &str) -> Vec<Pkg> {
     out
 }
 
-/// Resolve one dependency edge. An entry carrying a version names it exactly; one without is unambiguous
-/// by construction (cargo only omits the version when a single package has that name).
-pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option<&'a Pkg> {
-    match version {
-        Some(v) => pkgs.iter().find(|p| p.name == name && p.version == v),
-        None => {
-            let mut it = pkgs.iter().filter(|p| p.name == name);
-            let first = it.next()?;
-            // Ambiguous without a version: refuse to guess rather than seal an arbitrary one.
-            it.next().is_none().then_some(first)
-        }
+/// A lockfile dependency edge. Disambiguators come only from Cargo, never from lane selectors.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Edge {
+    /// Resolved package name (not a dependency alias).
+    pub name: String,
+    /// Version, when the lockfile needs it to distinguish packages.
+    pub version: Option<String>,
+    /// Source, when name and version alone do not distinguish packages.
+    pub source: Option<String>,
+}
+
+fn refusal(package: &str, reason: &str) -> tessera_core::Error {
+    tessera_core::Error::DecoderResolution {
+        package: package.into(),
+        reason: reason.into(),
     }
 }
 
-/// Every package reachable from `roots` — a lane's candidate set, keyed by `(name, version)` and sorted so
-/// the pre-image depends only on what resolved, never on iteration order.
+/// Resolve exactly one locked identity, refusing missing and ambiguous edges by package name.
+pub fn resolve_edge<'a>(pkgs: &'a [Pkg], edge: &Edge) -> tessera_core::Result<&'a Pkg> {
+    let mut matches = pkgs.iter().filter(|p| {
+        p.name == edge.name
+            && edge.version.as_ref().is_none_or(|v| &p.version == v)
+            && edge
+                .source
+                .as_ref()
+                .is_none_or(|s| p.source.as_ref() == Some(s))
+    });
+    let first = matches
+        .next()
+        .ok_or_else(|| refusal(&edge.name, "no locked identity"))?;
+    if matches.next().is_some() {
+        return Err(refusal(&edge.name, "ambiguous locked identity"));
+    }
+    Ok(first)
+}
+
+/// Resolve a package by name and optional locked version; ambiguity includes different sources.
+/// `resolve(name, Some(version))` now returns `None` when several sources share that name/version;
+/// the earlier implementation returned the first match.
+/// This compatibility API discards refusal details. Its removal and decoder error propagation
+/// belong to #1064 part 2; new callers use [`resolve_edge`].
+pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option<&'a Pkg> {
+    resolve_edge(
+        pkgs,
+        &Edge {
+            name: name.into(),
+            version: version.map(str::to_owned),
+            source: None,
+        },
+    )
+    .ok()
+}
+
+/// Every package reachable from already-resolved roots, ordered by `(name, version, source)`.
+/// Missing or ambiguous transitive edges refuse the entire closure; no candidate is silently dropped.
+pub fn resolved_closure<'a>(
+    pkgs: &'a [Pkg],
+    roots: &[&'a Pkg],
+) -> tessera_core::Result<Vec<&'a Pkg>> {
+    let mut seen = Vec::new();
+    let mut stack = roots.to_vec();
+    while let Some(p) = stack.pop() {
+        if seen.contains(&p) {
+            continue;
+        }
+        seen.push(p);
+        for edge in &p.deps {
+            stack.push(resolve_edge(pkgs, edge)?);
+        }
+    }
+    seen.sort_by(|a, b| (&a.name, &a.version, &a.source).cmp(&(&b.name, &b.version, &b.source)));
+    Ok(seen)
+}
+
+/// Legacy name-root closure. Callers with manifest dependency keys use [`declared_lane_roots`].
+/// This compatibility API still drops unresolved roots/edges. Wiring [`resolved_closure`] into the
+/// compiled decoder and gate, and removing these fallback paths, belong to #1064 part 2.
 pub fn closure<'a>(pkgs: &'a [Pkg], roots: &[String]) -> Vec<&'a Pkg> {
-    let mut seen: Vec<&Pkg> = Vec::new();
-    let mut stack: Vec<&Pkg> = roots
+    let mut seen = Vec::new();
+    let mut stack: Vec<_> = roots
         .iter()
         .filter_map(|r| resolve(pkgs, r, None))
         .collect();
     while let Some(p) = stack.pop() {
-        if seen
-            .iter()
-            .any(|s| s.name == p.name && s.version == p.version)
-        {
+        if seen.contains(&p) {
             continue;
         }
         seen.push(p);
-        for (dn, dv) in &p.deps {
-            if let Some(d) = resolve(pkgs, dn, dv.as_deref()) {
-                stack.push(d);
+        for edge in &p.deps {
+            if let Ok(dependency) = resolve_edge(pkgs, edge) {
+                stack.push(dependency);
             }
         }
     }
-    seen.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+    seen.sort_by(|a, b| (&a.name, &a.version, &a.source).cmp(&(&b.name, &b.version, &b.source)));
     seen
+}
+
+/// Resolve version-free dependency keys from optional feature roots and declared non-optional roots.
+///
+/// Declarations live in `[package.metadata.tessera.decode-roots]`, keyed by existing capability feature.
+/// Dependency aliases and `workspace = true` are resolved through the member/workspace manifests and
+/// the member package's locked edges. Version requirements are never used as identity selectors.
+/// Missing dependencies, malformed declarations and ambiguous locked edges are typed refusals.
+/// If several member edges name one package, this helper refuses rather than guessing which alias
+/// owns which edge, including owners depending on multiple versions of the same package.
+/// Cargo.lock does not preserve aliases; supporting renamed keys for these owners is #1064 part 2.
+/// Manifest paths are supplied by the caller and identify parse errors without reading files.
+///
+/// This helper is not yet wired into lane classification or the compiled decoder cache. That wiring
+/// and removal of the legacy fallback paths belong to #1064 part 2.
+pub fn declared_lane_roots<'a>(
+    cargo_toml: &str,
+    workspace_toml: &str,
+    member_path: &std::path::Path,
+    workspace_path: &std::path::Path,
+    pkgs: &'a [Pkg],
+) -> tessera_core::Result<Vec<(String, Vec<&'a Pkg>)>> {
+    let parse = |s: &str, path: &std::path::Path| {
+        s.parse::<toml::Value>()
+            .map_err(|e| refusal(&path.display().to_string(), &e.to_string()))
+    };
+    let member = parse(cargo_toml, member_path)?;
+    let workspace = parse(workspace_toml, workspace_path)?;
+    let name = member
+        .get("package")
+        .and_then(|v| v.get("name"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| refusal("Cargo.toml", "missing package.name"))?;
+    let owner = resolve_edge(
+        pkgs,
+        &Edge {
+            name: name.into(),
+            version: None,
+            source: None,
+        },
+    )?;
+    let dependencies = member
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| refusal(name, "missing dependencies table"))?;
+    let mut lanes = lane_roots(cargo_toml);
+    if let Some(declarations) = member
+        .get("package")
+        .and_then(|v| v.get("metadata"))
+        .and_then(|v| v.get("tessera"))
+        .and_then(|v| v.get("decode-roots"))
+    {
+        let declarations = declarations
+            .as_table()
+            .ok_or_else(|| refusal(name, "decode-roots must be a table"))?;
+        for (lane, entries) in declarations {
+            if NOT_A_LANE.contains(&lane.as_str())
+                || member.get("features").and_then(|v| v.get(lane)).is_none()
+            {
+                return Err(refusal(lane, "declared lane is not a capability feature"));
+            }
+            let position = match lanes.iter().position(|(n, _)| n == lane) {
+                Some(position) => position,
+                None => {
+                    let position = lanes.len();
+                    lanes.push((lane.clone(), Vec::new()));
+                    position
+                }
+            };
+            let roots = &mut lanes[position].1;
+            for entry in entries
+                .as_array()
+                .ok_or_else(|| refusal(lane, "roots must be an array"))?
+            {
+                let key = entry
+                    .as_str()
+                    .ok_or_else(|| refusal(lane, "root must be a dependency key"))?;
+                roots.push(key.into());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (lane, keys) in lanes {
+        let mut roots = Vec::new();
+        for key in keys {
+            let mut dep = dependencies
+                .get(&key)
+                .ok_or_else(|| refusal(&key, "not a dependency key"))?;
+            if dep.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                dep = workspace
+                    .get("workspace")
+                    .and_then(|v| v.get("dependencies"))
+                    .and_then(|v| v.get(&key))
+                    .ok_or_else(|| refusal(&key, "missing workspace dependency"))?;
+            }
+            let package = dep
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(&key);
+            let edges: Vec<_> = owner
+                .deps
+                .iter()
+                .filter(|edge| edge.name == package)
+                .collect();
+            if edges.len() != 1 {
+                return Err(refusal(
+                    package,
+                    "dependency key does not identify exactly one locked edge",
+                ));
+            }
+            let root = resolve_edge(pkgs, edges[0])?;
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        roots.sort();
+        out.push((lane, roots));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// Resolve a version-free package name or root-keyed edge path inside a lane's candidate set.
+///
+/// A bare name selects every reachable copy, preserving existing lane declarations. `root/child/leaf`
+/// starts at a manifest dependency key and follows named locked edges, each of which must be unique.
+/// Literal versions/sources are invalid; bumps change locked identities without changing selectors.
+/// Roots are supplied with their manifest dependency keys; names after the first slash are package
+/// names, since Cargo.lock does not retain transitive aliases. Lane-classification wiring is #1064 part 2.
+pub fn select_packages<'a>(
+    pkgs: &'a [Pkg],
+    roots: &[(&str, &'a Pkg)],
+    candidates: &[&'a Pkg],
+    selector: &str,
+) -> tessera_core::Result<Vec<&'a Pkg>> {
+    let parts: Vec<_> = selector.split('/').collect();
+    if parts.iter().any(|p| {
+        p.is_empty()
+            || !p
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    }) {
+        return Err(refusal(
+            selector,
+            "selector must contain version-free package keys",
+        ));
+    }
+    let selected = if parts.len() == 1 {
+        candidates
+            .iter()
+            .copied()
+            .filter(|p| p.name == selector)
+            .collect::<Vec<_>>()
+    } else {
+        let starts: Vec<_> = roots
+            .iter()
+            .filter(|(key, _)| *key == parts[0])
+            .map(|(_, p)| *p)
+            .collect();
+        if starts.len() != 1 {
+            return Err(refusal(selector, "root key is missing or ambiguous"));
+        }
+        let mut p = starts[0];
+        for name in &parts[1..] {
+            let edges: Vec<_> = p.deps.iter().filter(|e| &e.name == name).collect();
+            if edges.len() != 1 {
+                return Err(refusal(name, "edge path is missing or ambiguous"));
+            }
+            p = resolve_edge(pkgs, edges[0])?;
+        }
+        vec![p]
+    };
+    if selected.is_empty() || selected.iter().any(|p| !candidates.contains(p)) {
+        return Err(refusal(
+            selector,
+            "selector is outside the lane candidate set",
+        ));
+    }
+    Ok(selected)
 }
 
 /// The ingest lanes and the crates each one's Cargo feature declares, read from `[features]`.
@@ -590,6 +836,157 @@ pub fn lane_preimage_in(pkgs: &[Pkg], lane: &str, roots: &[String]) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lock_fixture() -> Vec<Pkg> {
+        parse_lock(
+            r#"
+[[package]]
+name = "reader"
+version = "1.0.0"
+dependencies = [
+ "csv 1.4.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "bridge",
+]
+[[package]]
+name = "bridge"
+version = "1.0.0"
+dependencies = [
+ "csv 1.4.0 (git+https://example.org/csv#abc)",
+]
+[[package]]
+name = "csv"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+[[package]]
+name = "csv"
+version = "1.4.0"
+source = "git+https://example.org/csv#abc"
+"#,
+        )
+    }
+
+    fn declared_roots<'a>(
+        member: &str,
+        workspace: &str,
+        pkgs: &'a [Pkg],
+    ) -> tessera_core::Result<Vec<(String, Vec<&'a Pkg>)>> {
+        declared_lane_roots(
+            member,
+            workspace,
+            std::path::Path::new("/repo/crates/reader/Cargo.toml"),
+            std::path::Path::new("/repo/Cargo.toml"),
+            pkgs,
+        )
+    }
+
+    #[test]
+    fn declared_non_optional_and_workspace_alias_roots_resolve() {
+        let manifest = r#"
+[package]
+name = "reader"
+[dependencies]
+text.workspace = true
+bridge = "1"
+[features]
+csv = ["dep:bridge"]
+[package.metadata.tessera.decode-roots]
+csv = ["text"]
+"#;
+        let workspace = r#"
+[workspace.dependencies]
+text = { package = "csv", version = "1" }
+"#;
+        let pkgs = lock_fixture();
+        for (member, workspace, path) in [
+            (manifest, "[", "/repo/Cargo.toml"),
+            ("[", workspace, "/repo/crates/reader/Cargo.toml"),
+        ] {
+            assert!(matches!(declared_roots(member, workspace, &pkgs),
+                Err(tessera_core::Error::DecoderResolution { package, .. }) if package == path));
+        }
+        let declared_only = manifest.replace("[\"dep:bridge\"]", "[]");
+        assert_eq!(
+            declared_roots(&declared_only, workspace, &pkgs).unwrap()[0]
+                .1
+                .len(),
+            1
+        );
+        let lanes = declared_roots(manifest, workspace, &pkgs).unwrap();
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0].0, "csv");
+        assert_eq!(lanes[0].1.len(), 2);
+        assert!(lanes[0]
+            .1
+            .iter()
+            .any(|p| p.name == "csv" && p.source.as_deref() == Some(DEFAULT_REGISTRY)));
+        let missing = manifest.replace("[\"text\"]", "[\"absent\"]");
+        let error = declared_roots(&missing, workspace, &pkgs).unwrap_err();
+        assert!(
+            matches!(&error, tessera_core::Error::DecoderResolution { package, .. } if package == "absent")
+        );
+        assert_eq!(
+            error.failure_class(),
+            tessera_core::error::FailureClass::RuleRefusal
+        );
+    }
+
+    #[test]
+    fn source_qualified_edges_preserve_duplicate_locked_identities() {
+        let pkgs = lock_fixture();
+        let owner = resolve(&pkgs, "reader", None).unwrap();
+        let candidates = resolved_closure(&pkgs, &[owner]).unwrap();
+        let copies: Vec<_> = candidates.iter().filter(|p| p.name == "csv").collect();
+        assert_eq!(copies.len(), 2);
+        assert_ne!(copies[0].source, copies[1].source);
+        let ambiguous = Edge {
+            name: "csv".into(),
+            version: Some("1.4.0".into()),
+            source: None,
+        };
+        assert_eq!(resolve(&pkgs, "csv", Some("1.4.0")), None);
+        assert!(matches!(resolve_edge(&pkgs, &ambiguous),
+            Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv"));
+        let mut broken = pkgs.clone();
+        broken.iter_mut().find(|p| p.name == "bridge").unwrap().deps[0].name = "missing".into();
+        let owner = resolve(&broken, "reader", None).unwrap();
+        assert!(matches!(resolved_closure(&broken, &[owner]),
+            Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "missing"));
+    }
+
+    #[test]
+    fn selectors_follow_version_free_paths_across_dependency_bumps() {
+        let mut pkgs = lock_fixture();
+        for version in ["1.4.0", "2.0.0"] {
+            for p in &mut pkgs {
+                if p.name == "csv" {
+                    p.version = version.into();
+                }
+                for edge in &mut p.deps {
+                    if edge.name == "csv" {
+                        edge.version = Some(version.into());
+                    }
+                }
+            }
+            let root = resolve(&pkgs, "reader", None).unwrap();
+            let candidates = resolved_closure(&pkgs, &[root]).unwrap();
+            let roots = [("input", root)];
+            let selected = select_packages(&pkgs, &roots, &candidates, "input/bridge/csv").unwrap();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].version, version);
+            assert_eq!(
+                selected[0].source.as_deref(),
+                Some("git+https://example.org/csv#abc")
+            );
+            assert_eq!(
+                select_packages(&pkgs, &roots, &candidates, "csv")
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert!(select_packages(&pkgs, &roots, &candidates, "csv@1.4.0").is_err());
+            assert!(select_packages(&pkgs, &roots, &candidates, "input/unknown").is_err());
+        }
+    }
 
     #[test]
     fn every_shared_exclusion_reason_is_used_by_a_lane() {
