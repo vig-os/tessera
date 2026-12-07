@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Add fallible declared-root, locked-edge, closure and version-free package-selector resolution (#1064, part 1).
+  `Pkg::deps` now carries source-qualified `Edge` values; unresolved or ambiguous packages return typed refusals.
+  Wiring these helpers into decoder classification and removing legacy fallback paths remain #1064 part 2.
+
 - **Breaking Rust API:** decoder classification now takes an explicit lane; `LANES` replaces the global
   `IN_DIGEST`/`EXCLUDED` tables, and `lane_preimage`/`lane_preimage_in` require the lane argument (#1063).
   `classification` returns typed `Classification` decisions; lane membership uses typed package slices.

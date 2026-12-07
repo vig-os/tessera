@@ -12,6 +12,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// A decoder root, dependency edge or selector cannot identify a locked package.
+    #[error("decoder package {package}: {reason}")]
+    DecoderResolution {
+        /// The dependency key, package name or edge path being resolved.
+        package: String,
+        /// Why the declaration is missing, invalid or ambiguous.
+        reason: String,
+    },
+
     /// An ordered stored-level sequence violates ADR-0068 geometry requirements.
     #[error("invalid geometry at pyramid level {level}: {reason}")]
     LevelGeometry {
@@ -633,6 +642,7 @@ impl Error {
         use FailureClass::*;
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
+            Self::DecoderResolution { .. } => RuleRefusal,
             Self::RefMoved { .. } => Conflict,
             Self::LineageKindMismatch { .. }
             | Self::ObjectKindMismatch { .. }
