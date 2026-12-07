@@ -96,7 +96,8 @@ from any product or collection version and includes the starting version. Each r
 preorder, preserving source order within each role and returning shared ancestors once. Members and other
 source roles are excluded. A missing or unreadable predecessor returns `HistoryAborted` naming its address
 and incoming edge; long chains use bounded error paths. This is stricter than GC's open-edge rule: a local
-history answer must be complete. Readers take no lock, so concurrent forget/GC may cause a read error.
+history answer must be complete. History reads alone take no lease, so concurrent forget/GC may cause a read error.
+Retain `Repository::gc_read_lease()` across these reads to protect their objects from reclamation.
 A log append failure can be reported after a successful ref advance; inspect the tip before retrying.
 
 `gc` marks through nested collection members and both kinds' `sources` edges. Members are closed: a missing,

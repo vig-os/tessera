@@ -103,6 +103,15 @@ root reaches those objects. Removing an old pin while its lineage still reaches 
 GC scans all roots and lists the repository's objects; discard cost grows with repository size.
 Retention policy and WORM enforcement are outside these commands (ADR-0067 D7–D8).
 
+Rust snapshot readers acquire `Repository::gc_read_lease()` before resolving any ref or address and
+retain it until every read task stops. Clones retain one admission; independent admissions use independent
+read-only descriptors. No pin, writer lock or fsync is needed. Ordinary commits continue during reads.
+GC takes the writer lock first, then tries an exclusive GC lease without waiting. Active readers return
+`GcBusy` before marking or sweeping; active GC returns `SnapshotBusy` to new admissions. Neither retries
+automatically. Long readers can defer reclamation indefinitely. Coherent local advisory locks are required;
+NFS and object-store coordination are unsupported. A GC lease protects storage lifetime, not a global
+transaction cut: the global provider requires layout 4 and ADR-0070's complete protocol.
+
 ## Refusals and exit codes
 
 One stable CLI map classifies the outer library error, so scripts can choose an action without parsing
@@ -114,17 +123,18 @@ stderr. Codes 4–6 extend the existing 0–3 range without collisions:
 | 1 | Other failure | Other errors, including ordinary invalid input and I/O failures. |
 | 2 | Usage | Correct the command syntax rejected by clap. |
 | 3 | Backend unavailable | Use a build containing the requested backend. |
-| 4 | Conflict | `RefMoved`: reread the tip or pin, rebuild or reconsider the change, then retry with CAS. |
+| 4 | Conflict | `RefMoved`: reconsider CAS. `GcBusy` / `SnapshotBusy`: explicitly reconsider admission or GC. |
 | 5 | Rule refusal | Correct kind, member closure, fork token, lineage id, supersedes edge, or ref name. |
 | 6 | Store damaged or unsupported | Repair corrupt refs/targets or aborted walks; use a supported layout. |
 
 Rule refusals cover requested lineage/object/member kind mismatches, unstored new lineage or pin targets, missing
 product blocks or collection members, missing/empty fork tokens, lineage id or supersedes mismatches,
-and invalid ref names. Stored ref kind disagreements and absent/torn ref targets are damage (6), including
+and invalid ref names. Invalid or missing stable GC locks, stored ref kind disagreements and absent/torn
+ref targets are damage (6), including
 when a write discovers them while reading the existing ref under its lock. Write-time pin kind checks use
 `ObjectKindMismatch` (5); read-time disagreements use `RefKindMismatch` (6). `RefTargetUnreadable` retains
-read context; `UnstoredLineageTarget`, `UnstoredPinTarget` and `MissingProductBlock` retain write context, without guessing from
-I/O messages or making a separate preflight read. The exhaustive classifier lives beside `Error` in
+read context; `UnstoredLineageTarget`, `UnstoredPinTarget` and `MissingProductBlock` retain write context,
+without guessing from I/O messages or making a separate preflight read. The exhaustive classifier lives beside `Error` in
 `tessera-core`: a new error variant cannot compile until assigned a class. The CLI assigns numeric codes
 to that closed class set. `MissingForkToken` classifies absent, empty and whitespace-only fork tokens
 as rule refusals without inspecting diagnostic text. `Invalid` errors stay 1.

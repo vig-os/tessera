@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Shared read-only GC leases retain snapshot objects across tasks and processes; GC refuses busy readers.
+
 ### Changed
 
 - **Breaking:** repository layout 3 requires a stable GC lock. Earlier layouts are refused; export with the old

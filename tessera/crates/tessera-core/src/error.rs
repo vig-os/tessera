@@ -595,6 +595,10 @@ pub enum Error {
         required: String,
     },
 
+    /// Reclamation found a shared reader; no mark or sweep ran and the writer lock was released.
+    #[error("repository {} has active GC readers", root.display())]
+    GcBusy { root: std::path::PathBuf },
+
     /// Snapshot admission found an exclusive GC lease; no ref was resolved. No automatic retry.
     #[error("repository {} is busy collecting garbage", root.display())]
     SnapshotBusy { root: std::path::PathBuf },
@@ -660,7 +664,7 @@ impl Error {
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
             Self::DecoderResolution { .. } => RuleRefusal,
-            Self::RefMoved { .. } | Self::SnapshotBusy { .. } => Conflict,
+            Self::RefMoved { .. } | Self::SnapshotBusy { .. } | Self::GcBusy { .. } => Conflict,
             Self::LineageKindMismatch { .. }
             | Self::ObjectKindMismatch { .. }
             | Self::MemberKindMismatch { .. }

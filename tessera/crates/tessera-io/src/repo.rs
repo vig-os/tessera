@@ -34,8 +34,11 @@
 //! compare-and-set: the check of the tip and the write of the new one happen under the lock, and a
 //! commit built on a tip that moved is refused with [`Error::RefMoved`], never silently lost. `gc`
 //! holds the lock for its whole run, so it never sweeps the objects of a commit between their store
-//! and the ref advance that makes them reachable. Readers take no lock: a ref is replaced by a
-//! rename, so a reader sees the old tip or the new one.
+//! and the ref advance that makes them reachable. Snapshot readers retain a shared
+//! [`GcReadLease`] before resolving any ref; GC tries the exclusive lease after its writer
+//! lock and returns [`Error::GcBusy`] immediately on conflict. A ref rename is atomic but
+//! alone does not retain its objects. Admission returns [`Error::SnapshotBusy`] during GC.
+//! Neither lock is a global atomic query cut: that requires ADR-0070's layout 4 protocol.
 //!
 //! The lock is **advisory and local-filesystem only**: it binds tessera writers, not other programs
 //! that edit the files, and it is not valid on NFS or on any network filesystem without working
@@ -980,13 +983,25 @@ impl Repository {
     /// The walk uses a heap stack with no depth cutoff. Each distinct version is read once;
     /// every incoming kind claim is checked, including claims about shared targets. Sealed
     /// hash pins cannot form cycles without a hash preimage; editing bytes breaks the seal.
+    /// Reclamation takes the writer lock first, then tries the exclusive GC lease without
+    /// waiting. A live shared reader returns [`Error::GcBusy`] before any marking or sweeping,
+    /// releasing the writer lock immediately. There is no automatic retry. Once collecting,
+    /// new snapshot admissions return [`Error::SnapshotBusy`] until the whole sweep ends.
+    /// Long-lived readers can defer reclamation indefinitely.
     /// Traversal provenance uses parent indices, with constant-size bookkeeping per edge.
     /// Paths are rendered only on error; consecutive source edges are summarized by the
     /// number of reached versions/objects, while every member step remains visible.
     /// Product block payloads are marked without reading them, as before. Cost grows with
     /// the reachable versions plus the listing of all stored objects (ADR-0067 D7).
     pub fn gc(&self) -> Result<GcReport> {
+        #[cfg(test)]
+        crate::durable::seam::record(crate::durable::seam::Event::GcWriterWait);
         let _writer = self.lock()?;
+        #[cfg(test)]
+        crate::durable::seam::record(crate::durable::seam::Event::GcWriterAcquired);
+        // Never queue behind a reader while holding the writer lock. Both guards
+        // survive the entire mark and sweep; a busy return drops the writer immediately.
+        let _gc = self.gc_write_lease(&_writer)?;
         #[cfg(test)]
         crate::durable::seam::record(crate::durable::seam::Event::GcWalk);
         // `reachable` decides what the sweep keeps; `walked` what the walk has read. An address can
@@ -1514,6 +1529,21 @@ mod tests {
             std::io::stdin().read_line(&mut String::new()).unwrap();
         };
         match words[0] {
+            "gated-gc" => {
+                let _watch = seam::watch(|event| match event {
+                    seam::Event::GcWriterWait => say("WAITING"),
+                    seam::Event::GcWalk => {
+                        say("SWEEP");
+                        std::io::stdin().read_line(&mut String::new()).unwrap();
+                    }
+                    _ => {}
+                });
+                match repo.gc() {
+                    Ok(_) => say("DONE"),
+                    Err(Error::GcBusy { .. }) => say("BUSY"),
+                    Err(error) => panic!("{error}"),
+                }
+            }
             "lease" => {
                 let _lease = repo.gc_read_lease().unwrap();
                 go();
@@ -1815,9 +1845,23 @@ mod tests {
         }
         assert!(repo.forget("a").unwrap());
         let lock = dir.path().join(LOCK);
+        let gc_lock = dir.path().join(GC_LOCK);
         let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = steps.clone();
         let watching = seam::watch(move |event| {
+            if matches!(
+                event,
+                seam::Event::GcWriterWait | seam::Event::GcWriterAcquired
+            ) {
+                return;
+            }
+            assert!(
+                matches!(
+                    File::open(&gc_lock).unwrap().try_lock_shared(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ),
+                "GC released its lease at {event:?}"
+            );
             let other = File::open(&lock).unwrap();
             assert!(
                 matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
@@ -1828,7 +1872,11 @@ mod tests {
         let report = repo.gc().unwrap();
         drop(watching);
         let steps = steps.borrow();
-        assert_eq!(steps.first(), Some(&seam::Event::GcWalk), "{steps:?}");
+        assert_eq!(
+            steps.first(),
+            Some(&seam::Event::GcLeaseAcquired),
+            "{steps:?}"
+        );
         let removed = steps
             .iter()
             .filter(|e| matches!(e, seam::Event::RemoveFile(_)))
@@ -2930,5 +2978,149 @@ mod tests {
         let (m, p) = sealed_on(0, None);
         repo.commit("while-reading", None, &m, &p).unwrap();
         drop(lease);
+    }
+    #[test]
+    fn gc_busy_precedes_marking_releases_writer_and_preserves_forgotten_objects() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, tip) = with_first_version(dir.path());
+        let lease = repo.gc_read_lease().unwrap();
+        repo.forget(L).unwrap();
+        let before = objects(dir.path());
+        let recording = seam::record_fs();
+        let error = repo.gc().unwrap_err();
+        assert!(matches!(error, Error::GcBusy { .. }));
+        assert_eq!(
+            error.failure_class(),
+            tessera_core::error::FailureClass::Conflict
+        );
+        assert_eq!(
+            recording.events(),
+            [seam::Event::GcWriterWait, seam::Event::GcWriterAcquired]
+        );
+        assert_eq!(objects(dir.path()), before);
+        File::open(dir.path().join(LOCK))
+            .unwrap()
+            .try_lock()
+            .unwrap();
+        repo.get_manifest(&tip).unwrap();
+        let (m, p) = sealed_on(7, None);
+        repo.commit("compacted", None, &m, &p).unwrap();
+        drop(lease);
+        assert!(repo.gc().unwrap().reclaimed > 0);
+        assert!(!repo.has_object(&tip));
+    }
+
+    #[test]
+    fn gc_waits_for_writer_without_blocking_readers_then_refuses_busy() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // No scheduler race: observe events emitted only after each actual acquisition.
+        let recording = seam::record_fs();
+        let lock = dir.path().join(LOCK);
+        let watching = seam::watch(move |event| {
+            if matches!(event, seam::Event::GcLeaseAcquired) {
+                assert!(matches!(
+                    File::open(&lock).unwrap().try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+            }
+        });
+        repo.gc().unwrap();
+        drop(watching);
+        assert_eq!(
+            &recording.events()[..3],
+            &[
+                seam::Event::GcWriterWait,
+                seam::Event::GcWriterAcquired,
+                seam::Event::GcLeaseAcquired
+            ]
+        );
+        drop(recording);
+        let writer = File::open(dir.path().join(LOCK)).unwrap();
+        writer.lock().unwrap();
+        let mut child = spawn_child(&["gated-gc", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "WAITING");
+        let lease = repo.gc_read_lease().unwrap();
+        writer.unlock().unwrap();
+        assert_eq!(results(&mut out), ["BUSY"]);
+        assert!(child.wait().unwrap().success());
+        File::open(dir.path().join(LOCK))
+            .unwrap()
+            .try_lock()
+            .unwrap();
+        drop(lease);
+    }
+
+    #[test]
+    fn gc_exclusive_refuses_admission_before_any_ref_read() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // Resolving this ref would fail; admission must instead fail on the lease.
+        std::fs::write(dir.path().join("refs/lineages/broken"), b"broken").unwrap();
+        let mut child = spawn_child(&["gated-gc", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "SWEEP");
+        assert!(matches!(
+            repo.gc_read_lease(),
+            Err(Error::SnapshotBusy { .. })
+        ));
+        // Remove the corrupt fixture before allowing the mark to start.
+        std::fs::remove_file(dir.path().join("refs/lineages/broken")).unwrap();
+        child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        assert_eq!(results(&mut out), ["DONE"]);
+        assert!(child.wait().unwrap().success());
+        drop(repo.gc_read_lease().unwrap());
+    }
+
+    #[test]
+    fn gc_cross_process_readers_block_reclamation_until_crash() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, tip) = with_first_version(dir.path());
+        let mut child = spawn_child(&["lease", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "READY");
+        repo.forget(L).unwrap();
+        assert!(matches!(repo.gc(), Err(Error::GcBusy { .. })));
+        assert!(repo.has_object(&tip));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(repo.gc().unwrap().reclaimed > 0);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn gc_lock_symlinks_are_refused_without_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        let lock = dir.path().join(GC_LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::write(&outside, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&outside, &lock).unwrap();
+        assert!(matches!(
+            Repository::open(dir.path()),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert!(matches!(
+            Repository::init(dir.path()),
+            Err(Error::InvalidGcLock { .. })
+        ));
+        assert_eq!(std::fs::read(outside).unwrap(), b"untouched");
+        assert!(std::fs::symlink_metadata(lock)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

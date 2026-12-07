@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tessera_core::{Error, Result};
 
-use super::Repository;
+use super::{Repository, WriterLock};
 
 /// Shared repository-wide GC lease. Clones retain the same open-file description;
 /// independent admissions use independent descriptions. The final clone's drop releases it.
@@ -44,6 +44,24 @@ fn shared_lock(file: &File) -> std::result::Result<(), TryLockError> {
 }
 
 impl Repository {
+    pub(super) fn gc_write_lease(&self, _writer: &WriterLock) -> Result<File> {
+        if cfg!(target_os = "solaris") {
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
+        }
+        let file = self.open_gc_lock(true)?;
+        match file.try_lock() {
+            Ok(()) => {
+                #[cfg(test)]
+                crate::durable::seam::record(crate::durable::seam::Event::GcLeaseAcquired);
+                Ok(file)
+            }
+            Err(TryLockError::WouldBlock) => Err(Error::GcBusy {
+                root: self.root.clone(),
+            }),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
     /// Acquire a shared GC lease before resolving any ref or address for a snapshot.
     /// Opens the stable `gc.lock` read-only and never creates or repairs repository files.
     /// A collector holding the exclusive lease returns [`Error::SnapshotBusy`] immediately;
@@ -139,5 +157,11 @@ mod tests {
         drop(lease);
         let writer = repo.lock().unwrap();
         assert_ne!(fd_flags(&writer._file, libc::F_GETFD) & libc::FD_CLOEXEC, 0);
+        let collector = repo.gc_write_lease(&writer).unwrap();
+        assert_eq!(
+            fd_flags(&collector, libc::F_GETFL) & libc::O_ACCMODE,
+            libc::O_RDWR
+        );
+        assert_ne!(fd_flags(&collector, libc::F_GETFD) & libc::FD_CLOEXEC, 0);
     }
 }
