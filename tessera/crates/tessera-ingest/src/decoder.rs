@@ -427,7 +427,7 @@ mod tests {
 
     /// A git-forked decode-path crate must be a different pin from the registry release at the same
     /// version — #477's second finding. Latent today (no decode-path crate is forked), so the property is
-    /// tested on the pre-image builder rather than waiting for the first fork to expose it.
+    /// tested on the pin encoder rather than waiting for the first fork to expose it.
     #[test]
     fn a_git_source_makes_a_different_pin_than_the_registry_at_the_same_version() {
         const REGISTRY: &str = r#"
@@ -442,12 +442,11 @@ name = "csv"
 version = "1.3.1"
 source = "git+https://github.com/example/csv?rev=deadbeef#deadbeef"
 "#;
-        let roots = vec!["csv".to_string()];
-        let reg = crate::decode_path::lane_preimage(REGISTRY, "csv", &roots).expect("registry pin");
-        let fork = crate::decode_path::lane_preimage(FORK, "csv", &roots).expect("fork pin");
+        let reg = crate::decode_path::parse_lock(REGISTRY)[0].pin();
+        let fork = crate::decode_path::parse_lock(FORK)[0].pin();
         // A plain registry release keeps the bare shape, so adopting `source` moved nothing on the
         // fork-free builds that already exist.
-        assert_eq!(reg, "v2;pins=csv=1.3.1");
+        assert_eq!(reg, "csv=1.3.1");
         assert!(fork.contains("@git+"), "a fork records its source: {fork}");
         assert_ne!(
             reg, fork,
@@ -487,5 +486,11 @@ source = "git+https://github.com/example/csv?rev=deadbeef#deadbeef"
         let g = Decoder::CSV.record_into(None).unwrap();
         assert_eq!(g.config.len(), 1);
         assert!(!g.is_empty(), "a recorded decoder makes the recipe present");
+        let invalid = Decoder {
+            version_of: Some("missing"),
+            ..Decoder::CSV
+        };
+        assert!(matches!(invalid.record_into(None),
+            Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "missing"));
     }
 }

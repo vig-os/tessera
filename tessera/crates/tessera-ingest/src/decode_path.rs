@@ -320,7 +320,7 @@ pub enum Classification {
     Excluded(&'static str),
 }
 
-/// Is this candidate classified in this lane? `None` means no decision (or conflicting decisions).
+/// Inspect bare-name declarations; use [`classified`] for resolved identity decisions.
 pub fn classification(lane: &str, krate: &str) -> Option<Classification> {
     let declaration = LANES.iter().find(|d| d.lane == lane)?;
     let executed = declaration.executed.contains(&krate);
@@ -439,7 +439,7 @@ pub struct Edge {
     pub source: Option<String>,
 }
 
-fn refusal(package: &str, reason: &str) -> tessera_core::Error {
+pub(crate) fn refusal(package: &str, reason: &str) -> tessera_core::Error {
     tessera_core::Error::DecoderResolution {
         package: package.into(),
         reason: reason.into(),
@@ -466,9 +466,12 @@ pub fn resolve_edge<'a>(pkgs: &'a [Pkg], edge: &Edge) -> tessera_core::Result<&'
 }
 
 /// Resolve a package by name and optional locked version; ambiguity includes different sources.
-/// Returns `None` for a missing identity or a name/version pair shared by several sources.
-/// Use [`resolve_edge`] to retain typed refusal details.
-pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option<&'a Pkg> {
+/// Missing or ambiguous identities return a typed refusal naming the package.
+pub fn resolve<'a>(
+    pkgs: &'a [Pkg],
+    name: &str,
+    version: Option<&str>,
+) -> tessera_core::Result<&'a Pkg> {
     resolve_edge(
         pkgs,
         &Edge {
@@ -477,7 +480,6 @@ pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option
             source: None,
         },
     )
-    .ok()
 }
 
 /// Every package reachable from already-resolved roots, ordered by `(name, version, source)`.
@@ -501,28 +503,24 @@ pub fn resolved_closure<'a>(
     Ok(seen)
 }
 
-/// Legacy name-root closure. Callers with manifest dependency keys use [`declared_lane_roots`].
-/// This compatibility API still drops unresolved roots/edges. Wiring [`resolved_closure`] into the
-/// compiled decoder and gate, and removing these fallback paths, belong to #1064 part 2.
-pub fn closure<'a>(pkgs: &'a [Pkg], roots: &[String]) -> Vec<&'a Pkg> {
+/// Resolve every named root and edge; missing or ambiguous identities refuse.
+pub fn closure<'a>(pkgs: &'a [Pkg], roots: &[String]) -> tessera_core::Result<Vec<&'a Pkg>> {
     let mut seen = Vec::new();
     let mut stack: Vec<_> = roots
         .iter()
-        .filter_map(|r| resolve(pkgs, r, None))
-        .collect();
+        .map(|r| resolve(pkgs, r, None))
+        .collect::<tessera_core::Result<_>>()?;
     while let Some(p) = stack.pop() {
         if seen.contains(&p) {
             continue;
         }
         seen.push(p);
         for edge in &p.deps {
-            if let Ok(dependency) = resolve_edge(pkgs, edge) {
-                stack.push(dependency);
-            }
+            stack.push(resolve_edge(pkgs, edge)?);
         }
     }
     seen.sort_by(|a, b| (&a.name, &a.version, &a.source).cmp(&(&b.name, &b.version, &b.source)));
-    seen
+    Ok(seen)
 }
 
 /// Resolved roots retaining their manifest dependency keys, including aliases of the same identity.
@@ -538,7 +536,6 @@ pub type KeyedRoots<'a> = Vec<(String, &'a Pkg)>;
 /// Cargo.lock records package edges, not dependency keys. Source-qualified edges retain their source.
 /// Manifest paths identify parse errors. Duplicate keys are removed; distinct aliases are retained.
 ///
-/// Compiled decoder/gate wiring and legacy fallback removal remain #1064 part 2c.
 pub fn declared_lane_roots<'a>(
     cargo_toml: &str,
     workspace_toml: &str,
@@ -828,10 +825,40 @@ fn split_entries(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Resolve every selector and require exactly one lane-local decision per candidate identity.
+pub fn classified<'a>(
+    pkgs: &'a [Pkg],
+    roots: &[(String, &'a Pkg)],
+    declaration: &LaneClassification,
+) -> tessera_core::Result<Vec<(&'a Pkg, Classification)>> {
+    let roots: Vec<_> = roots.iter().map(|(key, p)| (key.as_str(), *p)).collect();
+    let candidates = resolved_closure(pkgs, &roots.iter().map(|(_, p)| *p).collect::<Vec<_>>())?;
+    let mut out = std::collections::BTreeMap::new();
+    for &selector in declaration.executed.iter().chain(declaration.excluded) {
+        for p in select_packages(pkgs, &roots, &candidates, selector)? {
+            let decision = if declaration.executed.contains(&selector) {
+                Classification::Executed
+            } else {
+                EXCLUSION_REASONS
+                    .iter()
+                    .find(|(name, _)| *name == p.name)
+                    .map(|(_, reason)| Classification::Excluded(reason))
+                    .ok_or_else(|| refusal(&p.name, "missing exclusion reason"))?
+            };
+            if out.insert(p, decision).is_some() {
+                return Err(refusal(&p.name, "conflicting lane classifications"));
+            }
+        }
+    }
+    if let Some(p) = candidates.iter().find(|p| !out.contains_key(*p)) {
+        return Err(refusal(&p.name, "unclassified lane candidate"));
+    }
+    Ok(out.into_iter().collect())
+}
+
 /// The `v2` pre-image for one lane: every in-digest package on its decode path, with version and — unless
 /// it is a plain crates.io release — its source. **One pin per resolved version**, so a crate present at
-/// two versions is named twice. `lane` selects its explicit declaration in [`LANES`]; an unknown
-/// lane has no pre-image.
+/// two versions is named twice. The declaration selects explicit membership, and every selector must resolve.
 ///
 /// # What is deliberately NOT in here, and why
 ///
@@ -847,21 +874,20 @@ fn split_entries(s: &str) -> Vec<String> {
 ///
 /// Both remain out. What is now *in*, and was wrongly out, is the rest of each lane's decode path: the
 /// Thrift and FlatBuffers readers that parse Parquet's and Arrow IPC's own metadata, and every page codec.
-pub fn lane_preimage(lock: &str, lane: &str, roots: &[String]) -> Option<String> {
-    lane_preimage_in(&parse_lock(lock), lane, roots)
-}
-
-/// [`lane_preimage`] over an already-parsed lockfile, so several lanes share one parse.
-pub fn lane_preimage_in(pkgs: &[Pkg], lane: &str, roots: &[String]) -> Option<String> {
-    let pins: Vec<String> = closure(pkgs, roots)
+pub fn lane_preimage(
+    pkgs: &[Pkg],
+    roots: &[(String, &Pkg)],
+    declaration: &LaneClassification,
+) -> tessera_core::Result<String> {
+    let pins = classified(pkgs, roots, declaration)?
         .into_iter()
-        .filter(|p| classification(lane, &p.name) == Some(Classification::Executed))
-        .map(Pkg::pin)
-        .collect();
+        .filter(|(_, decision)| *decision == Classification::Executed)
+        .map(|(p, _)| p.pin())
+        .collect::<Vec<_>>();
     if pins.is_empty() {
-        return None;
+        return Err(refusal(declaration.lane, "no executed packages"));
     }
-    Some(format!("{PREIMAGE_VERSION};pins={}", pins.join(",")))
+    Ok(format!("{PREIMAGE_VERSION};pins={}", pins.join(",")))
 }
 
 #[cfg(test)]
@@ -1120,13 +1146,12 @@ csv = ["new", "old"]
             version: Some("1.4.0".into()),
             source: None,
         };
-        assert_eq!(resolve(&pkgs, "csv", Some("1.4.0")), None);
+        assert!(resolve(&pkgs, "csv", Some("1.4.0")).is_err());
         assert!(matches!(resolve_edge(&pkgs, &ambiguous),
             Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv"));
         let mut broken = pkgs.clone();
         broken.iter_mut().find(|p| p.name == "bridge").unwrap().deps[0].name = "missing".into();
-        let owner = resolve(&broken, "reader", None).unwrap();
-        assert!(matches!(resolved_closure(&broken, &[owner]),
+        assert!(matches!(closure(&broken, &["reader".into()]),
             Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "missing"));
     }
 
@@ -1162,6 +1187,21 @@ csv = ["new", "old"]
             );
             assert!(select_packages(&pkgs, &roots, &candidates, "csv@1.4.0").is_err());
             assert!(select_packages(&pkgs, &roots, &candidates, "input/unknown").is_err());
+            let keyed = [("input".into(), root)];
+            const ALL: &[&str] = &["reader", "bridge", "input/bridge/csv", "input/csv"];
+            for (executed, valid) in [
+                (ALL, true),
+                (&ALL[..3], false),
+                (&["reader", "bridge", "csv", "input/bridge/csv"], false),
+                (&["reader", "bridge", "csv", "unknown"], false),
+            ] {
+                let declaration = LaneClassification {
+                    lane: "fixture",
+                    executed,
+                    excluded: &[],
+                };
+                assert_eq!(classified(&pkgs, &keyed, &declaration).is_ok(), valid);
+            }
         }
     }
 

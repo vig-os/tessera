@@ -109,7 +109,7 @@ struct DecodeLaneInfo {
     in_tree: bool,
 }
 
-fn collect() -> Result<Info> {
+fn collect(version: impl Fn(&str) -> Result<Option<String>>) -> Result<Info> {
     Ok(Info {
         tessera_version: env!("CARGO_PKG_VERSION"),
         format_version: tessera_core::manifest::TESSERA_VERSION,
@@ -118,7 +118,7 @@ fn collect() -> Result<Info> {
             .map(|&name| {
                 Ok(BackendInfo {
                     name,
-                    version: backend_version(name)?,
+                    version: version(name)?,
                 })
             })
             .collect::<Result<_>>()?,
@@ -163,8 +163,11 @@ fn render(b: &BackendInfo) -> String {
 
 /// `tessera info [--json]` — the version, the resolved backend set, and the build-mode flags.
 pub fn info(json: bool, out: &mut dyn Write) -> Result<()> {
-    let i = collect()?;
+    write_info(json, out, collect(backend_version))
+}
 
+fn write_info(json: bool, out: &mut dyn Write, collected: Result<Info>) -> Result<()> {
+    let i = collected?;
     if json {
         let text = serde_json::to_string_pretty(&i)
             .map_err(|e| Error::Invalid(format!("info: serialize: {e}")))?;
@@ -389,6 +392,19 @@ mod tests {
                 .is_none());
         }
         assert!(by_name("raw").unwrap().get("version").is_none());
+    }
+
+    #[test]
+    fn resolution_refusal_reaches_both_info_formats() {
+        for json in [false, true] {
+            let mut out = Vec::new();
+            let refusal = collect(|_| {
+                tessera_ingest::decode_path::resolve(&[], "missing", None).map(|_| None)
+            });
+            assert!(matches!(write_info(json, &mut out, refusal),
+                Err(Error::DecoderResolution { package, .. }) if package == "missing"));
+            assert!(out.is_empty());
+        }
     }
 
     /// A full build carries every vendor reader and every default generic lane.
