@@ -44,7 +44,7 @@
 // **nothing in the dependency graph says so**. The question is semantic, so a human answers it.
 //
 // So the *candidate set* is derived — the lockfile closure of the crates each lane's Cargo feature
-// declares — and every candidate must be classified: either [`IN_DIGEST`] or [`EXCLUDED`] with a reason.
+// declares — and every candidate must be classified: either executed or excluded in that lane with a reason.
 // The gate test fails on an unclassified candidate, which makes the failure mode **loud**: a new
 // decode-path dependency stops the build until someone decides, where before a forgotten one silently
 // narrowed the claim. That inversion matters more than either list.
@@ -82,89 +82,80 @@ const DEFAULT_REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-
 // validation); gating their availability must not introduce a new sealed recipe.
 const NOT_A_LANE: &[&str] = &["default", "full", "static-hdf5", "dicom", "hdf5"];
 
-/// Crates whose pinned version **and source** go into a lane's digest: everything on that lane's path
-/// that can change a decoded value.
+/// One lane's version-free package-name selectors. Duplicate locked versions of a selected
+/// package retain separate pins; edge-path selectors and declared roots belong to ADR-0068 step 0b.
+#[derive(Debug)]
+pub struct LaneClassification {
+    /// Cargo capability feature naming this lane.
+    pub lane: &'static str,
+    /// Packages whose code can change a decoded value.
+    pub executed: &'static [&'static str],
+    /// Reviewed candidates outside this lane's decode path; reasons are shared by explicit opt-in.
+    pub excluded: &'static [&'static str],
+}
+
+// Construct typed slices from explicit package selectors; no membership is inherited.
+macro_rules! lane {
+    ($lane:literal; executed: [$($executed:literal)*]; excluded: [$($excluded:literal)*]) => {
+        LaneClassification { lane: $lane, executed: &[$($executed),*], excluded: &[$($excluded),*] }
+    };
+}
+
+/// Lane-local decisions (ADR-0068 step 0a). No inclusion or exclusion applies implicitly to a lane.
 ///
-/// Erring toward inclusion is deliberate. A crate wrongly present costs churn, which is visible the first
-/// time it moves; a crate wrongly absent is a silently false claim of sameness, which is what #477 found
-/// four times over.
-pub const IN_DIGEST: &[&str] = &[
-    // ── The readers themselves ──
-    "parquet",
-    "arrow-array",
-    "arrow-buffer",
-    "arrow-data",
-    "arrow-schema",
-    "arrow-ipc",
-    "arrow-select",
-    "csv",
-    // The RFC-4180 state machine `csv` wraps.
-    "csv-core",
-    // ── Wire formats these readers parse before any value appears ──
-    // Parquet's footer, schema and page headers are Thrift; `integer-encoding` is its varint codec.
-    "thrift",
-    "integer-encoding",
-    // Arrow IPC's record-batch and schema messages.
-    "flatbuffers",
-    // ── Page / buffer compression: a decoded value passes through whichever of these the file used ──
-    // NOTE: `zstd-sys` and `flate2`'s backend link a C or Rust library whose identity is pinned here only
-    // by the CRATE version, not by the library actually linked (see ADR-0056 §6a).
-    "snap",
-    "lz4_flex",
-    "zstd",
-    "zstd-safe",
-    "zstd-sys",
-    "brotli",
-    "brotli-decompressor",
-    "alloc-no-stdlib",
-    "alloc-stdlib",
-    "flate2",
-    "miniz_oxide",
-    "zlib-rs",
-    "adler2",
-    "simd-adler32",
-    // ── The `.npz` archive reader (#386) ──
-    //
-    // `zip` decides where each member starts and ends, so it decides what bytes the `.npy` parser is
-    // handed — a change in its central-directory or local-header handling can change a decoded array
-    // without any value codec being involved. Its deflate stack (`flate2`/`miniz_oxide`/`zlib-rs`) is
-    // already above, reached by Parquet's page codecs.
-    "zip",
-    // ── Integrity of the compressed stream: a wrong verdict here changes what is read ──
-    "crc32fast",
-    // Parquet's bloom-filter hash — wrong hashing can skip a page that should have been read.
-    "twox-hash",
-    // ── Numeric and textual conversion of the values themselves ──
-    "half",
-    "libm",
-    "num-bigint",
-    "num-complex",
-    "num-integer",
-    "num-traits",
-    "bytemuck",
-    "byteorder",
-    "ordered-float",
-    "base64",
-    // `csv-core` tokenises with memchr's SIMD scanners; a field boundary is a decoded value's extent.
-    "memchr",
-    // ── Timestamps ──
-    // Our reader takes raw ticks and never consults a tzdb (ADR-0056 H1), so in principle these cannot
-    // move a value. Included anyway, because §6a names `chrono-tz` as H1's own mechanism and a digest that
-    // omits the crate its hazard analysis is about is not worth much. `phf` holds chrono-tz's tables.
-    "chrono",
-    "chrono-tz",
-    "phf",
-    "phf_shared",
+/// Deliberately a Rust const with shared exclusion reasons, rather than Cargo metadata: classification
+/// stays in the compiled `linked` library unit without adding a metadata parser/schema in this slice.
+/// Declared-root/package resolution is #1064 (step 0b); the helper only constructs typed selector slices.
+pub const LANES: &[LaneClassification] = &[
+    lane!("arrow";
+        executed: ["arrow-array" "arrow-buffer" "arrow-data" "arrow-ipc" "arrow-schema" "arrow-select"
+            "bytemuck" "chrono" "chrono-tz" "flatbuffers" "half" "libm" "lz4_flex" "memchr" "num-bigint"
+            "num-complex" "num-integer" "num-traits" "phf" "phf_shared" "twox-hash" "zstd" "zstd-safe"
+            "zstd-sys"];
+        excluded: ["ahash" "allocator-api2" "android_system_properties" "autocfg" "bitflags" "bumpalo"
+            "bytemuck_derive" "bytes" "cc" "cfg-if" "const-random" "const-random-macro"
+            "core-foundation-sys" "crunchy" "equivalent" "find-msvc-tools" "foldhash" "futures-channel"
+            "futures-core" "futures-io" "futures-macro" "futures-sink" "futures-task" "futures-util"
+            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku" "indexmap" "itoa"
+            "jobserver" "js-sys" "libc" "log" "once_cell" "parking_lot_core" "pin-project-lite"
+            "pkg-config" "ppv-lite86" "proc-macro2" "quote" "r-efi" "rand" "rand_chacha" "rand_core"
+            "redox_syscall" "rustc_version" "rustversion" "semver" "serde" "serde_core" "serde_derive"
+            "serde_json" "shlex" "siphasher" "slab" "smallvec" "syn" "tiny-keccak" "unicode-ident"
+            "version_check" "wasi" "wasip2" "wasm-bindgen" "wasm-bindgen-macro"
+            "wasm-bindgen-macro-support" "wasm-bindgen-shared" "windows-core" "windows-implement"
+            "windows-interface" "windows-link" "windows-result" "windows-strings" "wit-bindgen"
+            "zerocopy" "zerocopy-derive" "zmij"]),
+    lane!("csv";
+        executed: ["csv" "csv-core" "memchr"];
+        excluded: ["itoa" "proc-macro2" "quote" "ryu" "serde_core" "serde_derive" "syn" "unicode-ident"]),
+    lane!("npz";
+        executed: ["adler2" "crc32fast" "flate2" "memchr" "miniz_oxide" "simd-adler32" "zip" "zlib-rs"];
+        excluded: ["allocator-api2" "bitflags" "cfg-if" "cfg_aliases" "equivalent" "foldhash" "hashbrown"
+            "indexmap" "libc" "nix" "typed-path"]),
+    lane!("parquet";
+        executed: ["adler2" "alloc-no-stdlib" "alloc-stdlib" "arrow-array" "arrow-buffer" "arrow-data"
+            "arrow-ipc" "arrow-schema" "arrow-select" "base64" "brotli" "brotli-decompressor" "bytemuck"
+            "byteorder" "chrono" "chrono-tz" "crc32fast" "flatbuffers" "flate2" "half"
+            "integer-encoding" "libm" "lz4_flex" "memchr" "miniz_oxide" "num-bigint" "num-complex"
+            "num-integer" "num-traits" "ordered-float" "parquet" "phf" "phf_shared" "simd-adler32"
+            "snap" "thrift" "twox-hash" "zlib-rs" "zstd" "zstd-safe" "zstd-sys"];
+        excluded: ["ahash" "allocator-api2" "android_system_properties" "autocfg" "bitflags" "bumpalo"
+            "bytemuck_derive" "bytes" "cc" "cfg-if" "const-random" "const-random-macro"
+            "core-foundation-sys" "crunchy" "equivalent" "find-msvc-tools" "foldhash" "futures-channel"
+            "futures-core" "futures-io" "futures-macro" "futures-sink" "futures-task" "futures-util"
+            "getrandom" "hashbrown" "iana-time-zone" "iana-time-zone-haiku" "indexmap" "itoa"
+            "jobserver" "js-sys" "libc" "log" "once_cell" "parking_lot_core" "paste" "pin-project-lite"
+            "pkg-config" "ppv-lite86" "proc-macro2" "quote" "r-efi" "rand" "rand_chacha" "rand_core"
+            "redox_syscall" "rustc_version" "rustversion" "semver" "seq-macro" "serde" "serde_core"
+            "serde_derive" "serde_json" "shlex" "siphasher" "slab" "smallvec" "syn" "tiny-keccak"
+            "unicode-ident" "uuid" "version_check" "wasi" "wasip2" "wasm-bindgen" "wasm-bindgen-macro"
+            "wasm-bindgen-macro-support" "wasm-bindgen-shared" "windows-core" "windows-implement"
+            "windows-interface" "windows-link" "windows-result" "windows-strings" "wit-bindgen"
+            "zerocopy" "zerocopy-derive" "zmij"]),
 ];
 
-/// Candidates deliberately **outside** every digest, each with the reason it cannot change a decoded
-/// value.
-///
-/// Enumerated, never pattern-matched: a name rule would silently exclude a future crate nobody had
-/// examined, which is precisely the failure this gate exists to prevent. The gate fails both on a candidate
-/// missing from here and on an entry here that is on no lane's path, so the list can neither under- nor
-/// over-run the graph.
-pub const EXCLUDED: &[(&str, &str)] = &[
+// Shared reviewed reasons are used only for explicitly listed lane-local exclusions.
+const EXCLUSION_REASONS: &[(&str, &str)] = &[
     ("autocfg", "build-time probe"),
     ("cc", "build-time C compiler driver"),
     ("find-msvc-tools", "build-time toolchain lookup"),
@@ -285,8 +276,14 @@ pub const EXCLUDED: &[(&str, &str)] = &[
          checksums, parquet's bloom filter), never with a random state, so it generates randomness and \
          never reads a byte of the file",
     ),
-    ("rand_chacha", "rand's default generator, reached only via rand above"),
-    ("ppv-lite86", "rand_chacha's SIMD backend, reached only via rand above"),
+    (
+        "rand_chacha",
+        "rand's default generator, reached only via rand above",
+    ),
+    (
+        "ppv-lite86",
+        "rand_chacha's SIMD backend, reached only via rand above",
+    ),
     ("siphasher", "phf lookup hashing, not value decoding"),
     ("tiny-keccak", "const-random seeding"),
     ("futures-channel", "async plumbing"),
@@ -314,12 +311,28 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ),
 ];
 
-/// Is this candidate classified? `None` means nobody has decided, and the gate fails.
-pub fn classification(krate: &str) -> Option<&'static str> {
-    if IN_DIGEST.contains(&krate) {
-        return Some("in the digest");
+/// A reviewed decision for one package on one lane's dependency closure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Classification {
+    /// The package can change a decoded value and contributes its pin to the digest.
+    Executed,
+    /// The package is outside the decode path, with its reviewed reason.
+    Excluded(&'static str),
+}
+
+/// Is this candidate classified in this lane? `None` means no decision (or conflicting decisions).
+pub fn classification(lane: &str, krate: &str) -> Option<Classification> {
+    let declaration = LANES.iter().find(|d| d.lane == lane)?;
+    let executed = declaration.executed.contains(&krate);
+    let excluded = declaration.excluded.contains(&krate);
+    match (executed, excluded) {
+        (true, false) => Some(Classification::Executed),
+        (false, true) => EXCLUSION_REASONS
+            .iter()
+            .find(|(c, _)| *c == krate)
+            .map(|(_, reason)| Classification::Excluded(reason)),
+        (true, true) | (false, false) => None,
     }
-    EXCLUDED.iter().find(|(c, _)| *c == krate).map(|(_, w)| *w)
 }
 
 /// One resolved package from `Cargo.lock`.
@@ -540,7 +553,8 @@ fn split_entries(s: &str) -> Vec<String> {
 
 /// The `v2` pre-image for one lane: every in-digest package on its decode path, with version and — unless
 /// it is a plain crates.io release — its source. **One pin per resolved version**, so a crate present at
-/// two versions is named twice.
+/// two versions is named twice. `lane` selects its explicit declaration in [`LANES`]; an unknown
+/// lane has no pre-image.
 ///
 /// # What is deliberately NOT in here, and why
 ///
@@ -556,19 +570,37 @@ fn split_entries(s: &str) -> Vec<String> {
 ///
 /// Both remain out. What is now *in*, and was wrongly out, is the rest of each lane's decode path: the
 /// Thrift and FlatBuffers readers that parse Parquet's and Arrow IPC's own metadata, and every page codec.
-pub fn lane_preimage(lock: &str, roots: &[String]) -> Option<String> {
-    lane_preimage_in(&parse_lock(lock), roots)
+pub fn lane_preimage(lock: &str, lane: &str, roots: &[String]) -> Option<String> {
+    lane_preimage_in(&parse_lock(lock), lane, roots)
 }
 
 /// [`lane_preimage`] over an already-parsed lockfile, so several lanes share one parse.
-pub fn lane_preimage_in(pkgs: &[Pkg], roots: &[String]) -> Option<String> {
+pub fn lane_preimage_in(pkgs: &[Pkg], lane: &str, roots: &[String]) -> Option<String> {
     let pins: Vec<String> = closure(pkgs, roots)
         .into_iter()
-        .filter(|p| IN_DIGEST.contains(&p.name.as_str()))
+        .filter(|p| classification(lane, &p.name) == Some(Classification::Executed))
         .map(Pkg::pin)
         .collect();
     if pins.is_empty() {
         return None;
     }
     Some(format!("{PREIMAGE_VERSION};pins={}", pins.join(",")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shared_exclusion_reason_is_used_by_a_lane() {
+        let unused: Vec<_> = EXCLUSION_REASONS
+            .iter()
+            .filter(|(name, _)| !LANES.iter().any(|lane| lane.excluded.contains(name)))
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "unused shared exclusion reason(s): {unused:?}"
+        );
+    }
 }

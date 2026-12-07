@@ -72,7 +72,7 @@ static RESOLUTION: LazyLock<Option<Resolution>> = LazyLock::new(|| {
     let pkgs = parse_lock(lock);
     let preimages = lane_roots(cargo_toml)
         .into_iter()
-        .filter_map(|(lane, roots)| Some((lane, lane_preimage_in(&pkgs, &roots)?)))
+        .filter_map(|(lane, roots)| Some((lane.clone(), lane_preimage_in(&pkgs, &lane, &roots)?)))
         .collect();
     Some(Resolution { pkgs, preimages })
 });

@@ -411,8 +411,8 @@ version = "1.3.1"
 source = "git+https://github.com/example/csv?rev=deadbeef#deadbeef"
 "#;
         let roots = vec!["csv".to_string()];
-        let reg = crate::decode_path::lane_preimage(REGISTRY, &roots).expect("registry pin");
-        let fork = crate::decode_path::lane_preimage(FORK, &roots).expect("fork pin");
+        let reg = crate::decode_path::lane_preimage(REGISTRY, "csv", &roots).expect("registry pin");
+        let fork = crate::decode_path::lane_preimage(FORK, "csv", &roots).expect("fork pin");
         // A plain registry release keeps the bare shape, so adopting `source` moved nothing on the
         // fork-free builds that already exist.
         assert_eq!(reg, "v2;pins=csv=1.3.1");
