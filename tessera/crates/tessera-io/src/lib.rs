@@ -26,6 +26,7 @@ pub mod range;
 #[cfg(feature = "cloud")]
 pub mod registry;
 pub mod repo;
+pub mod scan;
 pub mod sign;
 pub mod stored;
 pub mod stream;

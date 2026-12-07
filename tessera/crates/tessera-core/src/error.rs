@@ -12,6 +12,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// Scan configuration violates the bounded-window contract (ADR-0062).
+    #[error("invalid scan option {field}: {reason}")]
+    ScanOptions {
+        /// Name of the refused option.
+        field: &'static str,
+        /// Requirement the supplied value violates.
+        reason: &'static str,
+    },
+
     /// A decoder root, dependency edge or selector cannot identify a locked package.
     #[error("decoder package {package}: {reason}")]
     DecoderResolution {
@@ -663,7 +672,7 @@ impl Error {
         use FailureClass::*;
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
-            Self::DecoderResolution { .. } => RuleRefusal,
+            Self::DecoderResolution { .. } | Self::ScanOptions { .. } => RuleRefusal,
             Self::RefMoved { .. } | Self::SnapshotBusy { .. } | Self::GcBusy { .. } => Conflict,
             Self::LineageKindMismatch { .. }
             | Self::ObjectKindMismatch { .. }

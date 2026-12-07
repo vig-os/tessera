@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Metadata-only scan planning with validated window budgets and capped, ordered partitions (#1165).
 - Shared read-only GC leases retain snapshot objects across tasks and processes; GC refuses busy readers.
 
 ### Changed

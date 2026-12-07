@@ -94,6 +94,14 @@ impl LogicalTableView {
         self.specs.get(block_idx).map(|s| s.rows)
     }
 
+    // The constructor keeps names and specs parallel; iterate them together for planning.
+    pub(crate) fn blocks_with_rows(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.block_names
+            .iter()
+            .zip(&self.specs)
+            .map(|(name, spec)| (name.as_str(), spec.rows))
+    }
+
     /// Map a global row index to its `(block_idx, local_row)` pair via the cumulative row counts.
     /// `Err` when `global_row >= row_count()`.
     pub fn locate(&self, global_row: u64) -> Result<(usize, usize)> {
@@ -420,6 +428,23 @@ mod tests {
     use tessera_core::block::{LogicalTableError, TableGroup};
 
     const TS: &str = "2024-01-01T00:00:00Z";
+
+    #[test]
+    fn scan_manifest_planning_reads_no_payload_bytes() {
+        use std::sync::atomic::Ordering;
+        let dir = tempfile::tempdir().unwrap();
+        let path = build_multi_block(dir.path(), 65537, 65536);
+        let counted = crate::CountingReader::new(std::fs::File::open(path).unwrap());
+        let counter = counted.counter();
+        let mut reader = Reader::from_reader(counted).unwrap();
+        let before = counter.load(Ordering::Relaxed);
+        let view = reader.logical_table("events").unwrap();
+        let plan = view
+            .plan_scan(&crate::scan::ScanOptions::default())
+            .unwrap();
+        assert_eq!(plan.units().len(), 2);
+        assert_eq!(counter.load(Ordering::Relaxed), before);
+    }
 
     fn col(name: &str, dtype: &str) -> Column {
         Column {
@@ -930,5 +955,113 @@ mod tests {
             got.content_hash, want.content_hash,
             "sink multi-block content_hash"
         );
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    use crate::scan::{ScanBudget, ScanOptions};
+    use std::num::NonZeroUsize;
+
+    fn view(rows: &[u64]) -> LogicalTableView {
+        let mut cumulative_rows = vec![0];
+        for rows in rows {
+            cumulative_rows.push(cumulative_rows.last().unwrap() + rows);
+        }
+        LogicalTableView {
+            name: "events".into(),
+            block_names: (0..rows.len()).map(|i| format!("events_{i:04}")).collect(),
+            specs: rows
+                .iter()
+                .map(|&rows| TableSpec {
+                    rows,
+                    columns: vec![],
+                    row_index: None,
+                    partition: None,
+                    edition: None,
+                    codec_profile: None,
+                })
+                .collect(),
+            cumulative_rows,
+        }
+    }
+
+    #[test]
+    fn scan_planning_needs_only_manifest_metadata() {
+        // No reader or encoded payload exists: decoding or payload I/O is impossible.
+        let plan = view(&[65537]).plan_scan(&ScanOptions::default()).unwrap();
+        assert_eq!(plan.units().len(), 2);
+        assert_eq!(plan.units()[1].rows, 65536..65537);
+    }
+
+    #[test]
+    fn scan_knobs_refuse_invalid_window_multiples() {
+        let mut opts = ScanOptions::default();
+        opts.budget.rows_per_window = NonZeroUsize::new(65537).unwrap();
+        let err = view(&[1]).plan_scan(&opts).unwrap_err();
+        assert!(matches!(
+            err,
+            Error::ScanOptions {
+                field: "rows_per_window",
+                ..
+            }
+        ));
+        assert_eq!(
+            err.failure_class(),
+            tessera_core::error::FailureClass::RuleRefusal
+        );
+    }
+
+    #[test]
+    fn scan_window_multiples_keep_order_and_block_boundaries() {
+        let mut opts = ScanOptions::default();
+        opts.budget.rows_per_window = NonZeroUsize::new(131072).unwrap();
+        let plan = view(&[196609, 0, 2]).plan_scan(&opts).unwrap();
+        let units = plan.units();
+        assert_eq!(units.len(), 3);
+        assert_eq!(
+            (&*units[0].block, units[0].rows.clone()),
+            ("events_0000", 0..131072)
+        );
+        assert_eq!(
+            (&*units[1].block, units[1].rows.clone()),
+            ("events_0000", 131072..196609)
+        );
+        assert_eq!(
+            (&*units[2].block, units[2].rows.clone()),
+            ("events_0002", 0..2)
+        );
+    }
+
+    #[test]
+    fn scan_partition_count_is_minimum_and_ranges_are_contiguous() {
+        for (target, cap, expected) in [(2, 8, 2), (8, 2, 2), (8, 8, 3)] {
+            let opts = ScanOptions {
+                target_partitions: NonZeroUsize::new(target).unwrap(),
+                budget: ScanBudget {
+                    max_partitions: NonZeroUsize::new(cap).unwrap(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let plan = view(&[196608]).plan_scan(&opts).unwrap();
+            assert_eq!(plan.partitions().len(), expected);
+            assert_eq!(plan.partitions().first().unwrap().start, 0);
+            assert_eq!(plan.partitions().last().unwrap().end, plan.units().len());
+            for pair in plan.partitions().windows(2) {
+                assert_eq!(pair[0].end, pair[1].start);
+            }
+            assert!(plan.partitions().iter().all(|r| !r.is_empty()));
+        }
+    }
+
+    #[test]
+    fn scan_empty_input_has_no_units_or_partitions() {
+        for rows in [vec![], vec![0]] {
+            let plan = view(&rows).plan_scan(&ScanOptions::default()).unwrap();
+            assert!(plan.units().is_empty());
+            assert!(plan.partitions().is_empty());
+        }
     }
 }
