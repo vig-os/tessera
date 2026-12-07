@@ -17,6 +17,10 @@ members = ["cargo:tessera"]
 cargo-dist-version = "0.32.0"
 # CI backends to support
 ci = "github"
+# Download release assets in a new job, after the host manifest upload completes (#1151).
+# No package publishers run before announce; see docs/RELEASING.md before adding one.
+github-release = "announce"
+post-announce-jobs = ["./check-release-assets"]
 # `curl | sh` installer for Linux/macOS. (Homebrew needs a tap repo, Windows needs a proven
 # HDF5-from-source MSVC build — both deferred; see below. `cargo binstall` works off the archives
 # these produce with no extra installer.)

@@ -1,0 +1,13 @@
+dist-manifest.json
+sha256.sum
+source.tar.gz
+source.tar.gz.sha256
+tessera-cli-aarch64-apple-darwin.tar.xz
+tessera-cli-aarch64-apple-darwin.tar.xz.sha256
+tessera-cli-aarch64-unknown-linux-gnu.tar.xz
+tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256
+tessera-cli-installer.sh
+tessera-cli-x86_64-apple-darwin.tar.xz
+tessera-cli-x86_64-apple-darwin.tar.xz.sha256
+tessera-cli-x86_64-unknown-linux-gnu.tar.xz
+tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256

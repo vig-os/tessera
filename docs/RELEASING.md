@@ -55,8 +55,9 @@ generated `.github/workflows/release.yml` (cargo-dist binaries), and `.github/wo
 4. **Watch the Release run.** cargo-dist's `Release` workflow builds the `tessera` binaries and the
    `curl | sh` installer and publishes the GitHub Release (a pre-release for `-alpha.N`), whose notes are
    the version's section of the root `CHANGELOG.md`; check that they are only this release's entries. Both
-   `nix flake check` legs run on the tag too. A failed Release run publishes nothing and promotes nothing:
-   fix the cause and cut the next version. Never move a pushed tag.
+   `nix flake check` legs run on the tag too. A failed build publishes nothing. The final asset check runs
+   after publication; its failure leaves the release published but blocks promotion. Fix the cause and
+   cut the next version. Never move a pushed tag.
 5. **Approve and merge the promotion PR.** When the Release run succeeds, `promote-main.yml` opens
    `release/promote-v<version>` → `main` (see below). Check that its body names the new tag and that
    `nix flake check` is green, approve it, and merge it **with a merge commit**. `main` now equals the
@@ -64,6 +65,61 @@ generated `.github/workflows/release.yml` (cargo-dist binaries), and `.github/wo
 
 The nix-built Python wheel is not attached to the Release automatically yet: `release-nix.yml` never fires
 on its own (#438), and an immutable release rejects uploads after it is published (#440).
+
+## Release asset inventory
+
+`dist-workspace.toml` sets `github-release = "announce"`: the host uploads the final manifest, then a
+separate announce job downloads the artifacts and creates the Release. Keep package publishers disabled
+unless their ordering is redesigned: publishing Homebrew/npm before announce would expose installers whose
+release URLs do not exist yet. The shell installer is attached with the release and has no such window.
+The workflow remains generated with the pinned `dist` version:
+
+```bash
+dist --version # must match cargo-dist-version in dist-workspace.toml
+dist generate --ci github
+dist plan --output-format=json
+```
+
+The configured `post-announce-jobs` runs `check-release-assets.yml` for every release, including prereleases.
+It reads the published Release via `gh release view --json assets` and requires exactly the names in
+`scripts/release-assets.txt`, including `dist-manifest.json`; missing, unexpected or duplicate names fail
+Release and prevent automatic promotion. Update that inventory deliberately when changing the distribution
+matrix. PRs touching distribution configuration run the generated `dist plan` drift check and the inventory
+checker's self-tests, including historical release fixtures and a same-count wrong-name case.
+
+### Missing manifest in alpha.9 (#1151)
+
+The published, immutable alpha.9 release lacks `dist-manifest.json`. This is a known discovery gap for tools
+that consume the manifest; the archives and shell installer remain available. The fix takes effect at the
+next release; alpha.9 is not modified.
+
+Evidence from [Release run 47719646076](https://github.com/vig-os/tessera/actions/runs/47719646076)
+(`gh run view 47719646076 --log`, line numbers in that output):
+
+- Lines 5187–5195: host uploads `artifacts-dist-manifest.zip`, finalized at 00:35:46.549 as ID 16018308632.
+- Lines 5208–5216: the same job's pattern download sees seven artifacts (including the nonmatching tool
+  cache), selects only the six older plan/build artifacts, and omits the just-uploaded final manifest.
+- Line 5243: only six artifacts downloaded. Line 5247 removes granular `*-dist-manifest.json` files;
+  line 5256 creates the Release from `artifacts/*`, without checking that the final manifest exists.
+- The announce job only checks out the repository; it cannot restore a file missing at publication.
+
+The exact failure is an incomplete artifact listing immediately after upload in the same host job, followed
+by unchecked publication. The logs do not establish the service's internal reason for that stale listing.
+Moving consumption to the dependent announce job removes that immediate upload/download dependency; the
+published-asset assertion fails closed if the listing is ever incomplete again.
+
+`git diff v0.1.0-alpha.8 v0.1.0-alpha.9 -- dist-workspace.toml .github/workflows/release.yml`
+changes only `features = ["static-hdf5"]` to `["full", "static-hdf5"]` and its explanatory comment
+(config lines 28 and 34 at alpha.9); the generated workflow and upload settings are identical.
+The suspected #1086 commits therefore did not remove the manifest upload.
+
+Reproduce the inventory regression without changing either release:
+
+```bash
+python3 scripts/check-release-assets.py scripts/tests/fixtures/release-alpha9-assets.json # exit 1
+python3 scripts/check-release-assets.py scripts/tests/fixtures/release-alpha8-assets.json # exit 0
+python3 scripts/check-release-assets.py --self-test # exit 0
+```
 
 ## Release notes
 
