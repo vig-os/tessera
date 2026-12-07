@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Error::DecoderResolution` reports missing, malformed or ambiguous decoder package resolution (#1064),
+  classified as `FailureClass::RuleRefusal`.
+
 ## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-core-v0.1.0-alpha.8...tessera-core-v0.1.0-alpha.9) - 2026-12-06
 
 ### Added

@@ -466,6 +466,8 @@ pub fn resolve_edge<'a>(pkgs: &'a [Pkg], edge: &Edge) -> tessera_core::Result<&'
 }
 
 /// Resolve a package by name and optional locked version; ambiguity includes different sources.
+/// `resolve(name, Some(version))` now returns `None` when several sources share that name/version;
+/// the earlier implementation returned the first match.
 /// This compatibility API discards refusal details. Its removal and decoder error propagation
 /// belong to #1064 part 2; new callers use [`resolve_edge`].
 pub fn resolve<'a>(pkgs: &'a [Pkg], name: &str, version: Option<&str>) -> Option<&'a Pkg> {
@@ -532,21 +534,25 @@ pub fn closure<'a>(pkgs: &'a [Pkg], roots: &[String]) -> Vec<&'a Pkg> {
 /// the member package's locked edges. Version requirements are never used as identity selectors.
 /// Missing dependencies, malformed declarations and ambiguous locked edges are typed refusals.
 /// If several member edges name one package, this helper refuses rather than guessing which alias
-/// owns which edge. Cargo.lock does not preserve aliases; version requirements are not selectors.
+/// owns which edge, including owners depending on multiple versions of the same package.
+/// Cargo.lock does not preserve aliases; supporting renamed keys for these owners is #1064 part 2.
+/// Manifest paths are supplied by the caller and identify parse errors without reading files.
 ///
 /// This helper is not yet wired into lane classification or the compiled decoder cache. That wiring
 /// and removal of the legacy fallback paths belong to #1064 part 2.
 pub fn declared_lane_roots<'a>(
     cargo_toml: &str,
     workspace_toml: &str,
+    member_path: &std::path::Path,
+    workspace_path: &std::path::Path,
     pkgs: &'a [Pkg],
 ) -> tessera_core::Result<Vec<(String, Vec<&'a Pkg>)>> {
-    let parse = |s: &str| {
+    let parse = |s: &str, path: &std::path::Path| {
         s.parse::<toml::Value>()
-            .map_err(|e| refusal("Cargo.toml", &e.to_string()))
+            .map_err(|e| refusal(&path.display().to_string(), &e.to_string()))
     };
-    let member = parse(cargo_toml)?;
-    let workspace = parse(workspace_toml)?;
+    let member = parse(cargo_toml, member_path)?;
+    let workspace = parse(workspace_toml, workspace_path)?;
     let name = member
         .get("package")
         .and_then(|v| v.get("name"))
@@ -580,14 +586,15 @@ pub fn declared_lane_roots<'a>(
             {
                 return Err(refusal(lane, "declared lane is not a capability feature"));
             }
-            if !lanes.iter().any(|(n, _)| n == lane) {
-                lanes.push((lane.clone(), Vec::new()));
-            }
-            let roots = &mut lanes
-                .iter_mut()
-                .find(|(n, _)| n == lane)
-                .expect("inserted lane")
-                .1;
+            let position = match lanes.iter().position(|(n, _)| n == lane) {
+                Some(position) => position,
+                None => {
+                    let position = lanes.len();
+                    lanes.push((lane.clone(), Vec::new()));
+                    position
+                }
+            };
+            let roots = &mut lanes[position].1;
             for entry in entries
                 .as_array()
                 .ok_or_else(|| refusal(lane, "roots must be an array"))?
@@ -858,6 +865,20 @@ source = "git+https://example.org/csv#abc"
         )
     }
 
+    fn declared_roots<'a>(
+        member: &str,
+        workspace: &str,
+        pkgs: &'a [Pkg],
+    ) -> tessera_core::Result<Vec<(String, Vec<&'a Pkg>)>> {
+        declared_lane_roots(
+            member,
+            workspace,
+            std::path::Path::new("/repo/crates/reader/Cargo.toml"),
+            std::path::Path::new("/repo/Cargo.toml"),
+            pkgs,
+        )
+    }
+
     #[test]
     fn declared_non_optional_and_workspace_alias_roots_resolve() {
         let manifest = r#"
@@ -876,7 +897,21 @@ csv = ["text"]
 text = { package = "csv", version = "1" }
 "#;
         let pkgs = lock_fixture();
-        let lanes = declared_lane_roots(manifest, workspace, &pkgs).unwrap();
+        for (member, workspace, path) in [
+            (manifest, "[", "/repo/Cargo.toml"),
+            ("[", workspace, "/repo/crates/reader/Cargo.toml"),
+        ] {
+            assert!(matches!(declared_roots(member, workspace, &pkgs),
+                Err(tessera_core::Error::DecoderResolution { package, .. }) if package == path));
+        }
+        let declared_only = manifest.replace("[\"dep:bridge\"]", "[]");
+        assert_eq!(
+            declared_roots(&declared_only, workspace, &pkgs).unwrap()[0]
+                .1
+                .len(),
+            1
+        );
+        let lanes = declared_roots(manifest, workspace, &pkgs).unwrap();
         assert_eq!(lanes.len(), 1);
         assert_eq!(lanes[0].0, "csv");
         assert_eq!(lanes[0].1.len(), 2);
@@ -885,7 +920,7 @@ text = { package = "csv", version = "1" }
             .iter()
             .any(|p| p.name == "csv" && p.source.as_deref() == Some(DEFAULT_REGISTRY)));
         let missing = manifest.replace("[\"text\"]", "[\"absent\"]");
-        let error = declared_lane_roots(&missing, workspace, &pkgs).unwrap_err();
+        let error = declared_roots(&missing, workspace, &pkgs).unwrap_err();
         assert!(
             matches!(&error, tessera_core::Error::DecoderResolution { package, .. } if package == "absent")
         );
@@ -908,6 +943,7 @@ text = { package = "csv", version = "1" }
             version: Some("1.4.0".into()),
             source: None,
         };
+        assert_eq!(resolve(&pkgs, "csv", Some("1.4.0")), None);
         assert!(matches!(resolve_edge(&pkgs, &ambiguous),
             Err(tessera_core::Error::DecoderResolution { package, .. }) if package == "csv"));
         let mut broken = pkgs.clone();

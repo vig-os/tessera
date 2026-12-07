@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Fallible declared-root, locked-edge, closure and version-free package-selector resolution (#1064, part 1).
+  Unresolved or ambiguous packages return typed refusals; parse errors identify caller-supplied manifest paths.
+  Decoder/classification wiring and removal of legacy fallback paths remain #1064 part 2.
+
 ### Changed
 
-- Add fallible declared-root, locked-edge, closure and version-free package-selector resolution (#1064, part 1).
-  `Pkg::deps` now carries source-qualified `Edge` values; unresolved or ambiguous packages return typed refusals.
-  Wiring these helpers into decoder classification and removing legacy fallback paths remain #1064 part 2.
+- **Breaking (Rust API):** `Pkg::deps` now contains source-qualified `Edge` values instead of tuples (#1064).
+  Migrate `(name, version)` destructuring/construction to `Edge { name, version, source }`.
+  `resolve(name, Some(version))` now returns `None` for ambiguous name/version pairs instead of the first match.
 
 - **Breaking Rust API:** decoder classification now takes an explicit lane; `LANES` replaces the global
   `IN_DIGEST`/`EXCLUDED` tables, and `lane_preimage`/`lane_preimage_in` require the lane argument (#1063).
