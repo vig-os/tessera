@@ -1,6 +1,6 @@
 # ADR-0072 — Commit-log encoding for small keyed commits
 
-Status: **Proposed** (2026-12-07; revision 4). Design only for [#905](https://github.com/vig-os/tessera/issues/905).
+Status: **Accepted** (2026-12-07; owner decision). Design only for [#905](https://github.com/vig-os/tessera/issues/905).
 Completes the payload hand-off in [ADR-0070 D1/D4](0070-global-atomic-query-cuts.md); uses
 [ADR-0069](0069-keyed-collection-provider.md) for reads and
 [ADR-0071](0071-query-memory-and-verified-spill.md) for reservations and universally encrypted spill.
@@ -21,8 +21,8 @@ representation change. No ADR-0026 approval gate or second logical commit point 
 ADR-0070 owns framing/publication/recovery/fencing; this ADR owns the compact metadata and operation payload
 inside that frame. ADR-0070 D4/P6 owns segment header, inventory and checkpoint-pointer byte formats, including
 logical-to-physical generation mapping; those are not row-codec fields. Its implementation must specify and
-review those formats under P6 before shipping. D3 is a proposed ADR-0070 P2 amendment, not an accepted framing
-change owned by this payload ADR. This hand-off leaves no row-payload choice to P2.
+review those formats under P6 before shipping. D3 is the owner-accepted ADR-0070 P2 framing hand-off; implementation
+remains owned by that protocol. This hand-off leaves no row-payload choice to P2.
 Local coherent filesystem support and cross-domain refusal remain ADR-0070's; browser/mobile/object stores
 need #288's separate backend protocol. #780/#781 remain OPEN and own logical keys and delta semantics.
 
@@ -321,10 +321,10 @@ ADR-0070 D3a preserves outcome/high-water state and refuses a later Txn for a co
 records are boundary-checked; duplicate IDs being replayed after that boundary are corruption, not skipped.
 Application derivation keys and `built_from` remain declared row data, not an invented artifact identity.
 
-## D3 — Proposed ADR-0070 P2 amendment: framing, bounds and byte budget
+## D3 — Accepted ADR-0070 P2 amendment: framing, bounds and byte budget
 
-ADR-0070 **P2 owns framing**. The following is a proposed ADR-0070 P2 amendment; approval/implementation belongs
-to that protocol. This payload ADR neither changes accepted ADR-0070 bytes nor introduces a second frame writer.
+ADR-0070 **P2 owns framing**. The following is the owner-accepted ADR-0070 P2 amendment; implementation belongs
+to that protocol. This payload ADR introduces no second frame writer.
 P2 receives immutable codec bytes/request ID/kind, checks the prepared digest/CAS, assigns C and forms a
 compact frame. Domain and logical segment UUIDs live once in the verified segment descriptor, together with
 its permitted frame version, key ID, first C and predecessor full record digest. This **immutable logical**
@@ -373,16 +373,15 @@ The decrypted codec counts delimit metadata/payload; parse with finite bounds. U
 mismatch refuse; there is no plaintext publication profile or fallback. Fresh CSPRNG nonces must not repeat
 under a key; RNG/key-access failure refuses before append.
 
-**Accepted metadata exposure — owner confirmation requested at acceptance:** every non-ciphertext frame field
+**Accepted metadata exposure — owner confirmed at acceptance (2026-12-07):** every non-ciphertext frame field
 is public: magic, frame version, record kind byte (Txn/Abort), reserved byte, C, client UUID, request number,
 M, P, header digest, nonce, AEAD tag and full record digest. The public logical segment descriptor exposes
 version, domain UUID, segment UUID, frame_version, key_id, first_c and predecessor; its descriptor hash and
 inventory's physical generations/closed lengths/ciphertext commitments are public routing metadata too.
 Checkpoint/intent envelope key IDs, nonces/tags, stored lengths and ciphertext locators have the same exposure.
-O1-A encryption is decided; acceptance must explicitly confirm these disclosures, not infer prior owner
-approval of record-kind/client correlation. Rows, receipts, schemas, revision fences and page key IDs within
+The owner explicitly confirmed these disclosures, including record-kind/client correlation. Rows, receipts, schemas, revision fences and page key IDs within
 encrypted parent/root descriptors stay encrypted. Public hashes commit ciphertext/context, not plaintext key
-values. The explicit field list supersedes revision 3's claim that this exposure was already owner-accepted.
+values. The explicit field list is covered by the acceptance decision linked below.
 
 **Overhead derivation, not measurement.** For one collection/table, mode 0, no checks/mutations, empty receipt:
 Txn metadata `1+3*4=13`, group `16+4+8+1+4+4=37`, fixed frame 100, AEAD nonce/tag 40. The #911 probe's raw
@@ -478,7 +477,10 @@ inventory-before-unlink GC may reclaim closed segments, respecting #906 roots/le
 
 The owner selected [O1-A/O2-A/O3-A](https://github.com/vig-os/tessera/pull/1163#issuecomment-7486139297)
 and then [budget option B](https://github.com/vig-os/tessera/pull/1163#issuecomment-7487429018) before acceptance.
-These are decided requirements, not open questions or approval gates; ADR-0072 itself remains Proposed.
+The owner then [accepted revision 4 at 670bb26f](https://github.com/vig-os/tessera/pull/1163#issuecomment-7498634102).
+Acceptance confirms the complete D3 plaintext metadata list, retention of keys by ID until explicit retirement
+and operator responsibility for external backup keys, the compact framing hand-off to ADR-0070 P2, and the
+1.62x budget as a derived figure until P15 measures it. These are decided requirements, not open approval gates.
 
 ### O1-A — Encrypt the journal with a recoverable per-domain key
 
@@ -496,7 +498,10 @@ K1 root beneath a K2 checkpoint. Removing K1 must produce the typed missing-key 
 Retain old keys **by ID** while any live data/directory page, frame/segment, checkpoint envelope, maintenance
 intent, prepared object or retained snapshot/export/pin references them. Key retirement is explicit maintenance:
 rewrite/compact the last referencing pages under the active key, durably publish their replacement roots,
-and let old roots/leases drain and P11 reclaim old pages and trim obsolete frames. A rewrite alone does not
+and let old roots/leases drain and P11 reclaim old pages and trim obsolete frames.
+A page-level retirement rewrite re-encrypts the same plaintext under the active key, producing a new hash,
+then copies the ancestor path to a new root and checkpoint; transient bytes consume budget headroom.
+A rewrite alone does not
 retire a key when an old cut still retains those bytes. Under the fenced writer and exclusive GC protocol,
 verify the complete live-root graph has no references to the ID, then persist retirement metadata before the
 resolver may retire its key material. Remaining references return `KeyStillReferenced`; unverifiable roots or
@@ -505,8 +510,8 @@ its ID. External unregistered backups require the operator's separate key-retent
 not claim their continued recoverability. No automatic age-based key deletion is introduced.
 
 This durable recoverability differs from ADR-0071's ephemeral spill keys; temporary spill keeps its protocol.
-Costs include AEAD, key enrollment/registry/recovery/rotation and retained key material. O1-A is decided, but
-D3's enumerated metadata exposure still requests owner confirmation at ADR acceptance.
+Costs include AEAD, key enrollment/registry/recovery/rotation and retained key material; the owner confirmed
+this lifecycle and D3's enumerated metadata exposure at acceptance.
 
 ### O2-A — Mode 0 row commits, optional mode 1
 
@@ -565,7 +570,7 @@ Each implementation gate first fails before its code and passes afterward; no ru
 | Codec | Cross-arch goldens, nullable composite rejection, special float bits, schema/catalog/version refusal |
 | Concurrency | Different-key mode-0 commits both succeed; same-key checks one succeeds; mode-1 conflict explicit |
 | Replacement | Import/set_ref/same-hash swap/forget-recreate invalidate old key revisions; stale preparation refuses |
-| Revision lifetime | ABA checks survive page split/merge/copy and checkpoint/trim/restart; quota refusal |
+| Revision lifetime | ABA checks survive page split/copy and checkpoint/trim/restart; quota refusal |
 | Directory integrity | Rotate at K2; reused K1 page/root reads; missing K1 refuses; tampered IDs/hashes/AEAD fail |
 | Key retirement | Live pages/frames/old cuts keep keys; rewrite/compact plus guarded reclaim permits retirement |
 | Tail | ACKed final frame M/P flips and bad header digests refuse before EOF classification |
@@ -597,7 +602,7 @@ that landing claim. Decided O1-A/O2-A/O3-A conformance gates release; no incompl
 | J9 | Independent-process/cut/recovery/receipt conformance | J-G; P12–P13; ADR-0071 S12 | P14 | 400 |
 | J10 | Full byte/latency/index/replay/growth proof and public contract | J9; #911 | P15–P16 | 350 |
 
-J-E implements decided O1-A with per-ID recovery/retirement and K2-read-reused-K1 tests; exposure awaits acceptance.
+J-E implements decided O1-A with per-ID recovery/retirement and K2-read-reused-K1 tests; exposure was confirmed at acceptance.
 P6 owns segment/inventory
 bytes; J6 integrates its machinery. P7 owns checkpoint bytes; J-R2 adds revision roots after J-R1 page/lookup
 verification and J6 replay. J7 exposes P9 sources only after P8. J8 owns the P10 flush integration; J-G alone
