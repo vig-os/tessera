@@ -595,6 +595,10 @@ pub enum Error {
         required: String,
     },
 
+    /// Snapshot admission found an exclusive GC lease; no ref was resolved. No automatic retry.
+    #[error("repository {} is busy collecting garbage", root.display())]
+    SnapshotBusy { root: std::path::PathBuf },
+
     /// A layout-3 repository lacks its stable regular GC lock. Reads never repair it.
     #[error("invalid repository GC lock {}: {reason}", path.display())]
     InvalidGcLock {
@@ -639,11 +643,11 @@ pub enum FailureClass {
     Other,
     /// The requested backend is not compiled into this build.
     BackendUnavailable,
-    /// The observed ref moved; reread before rebuilding or reconsidering the operation.
+    /// The observed ref moved, or repository work is busy; explicitly reconsider the operation.
     Conflict,
     /// The requested write or object access violates a rule.
     RuleRefusal,
-    /// A stored ref, its target or a store walk is damaged, unreadable or unsupported.
+    /// Stored repository metadata, targets or walks are damaged, unreadable or unsupported.
     StoreDamaged,
 }
 
@@ -656,7 +660,7 @@ impl Error {
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
             Self::DecoderResolution { .. } => RuleRefusal,
-            Self::RefMoved { .. } => Conflict,
+            Self::RefMoved { .. } | Self::SnapshotBusy { .. } => Conflict,
             Self::LineageKindMismatch { .. }
             | Self::ObjectKindMismatch { .. }
             | Self::MemberKindMismatch { .. }

@@ -19,6 +19,7 @@ fn next(parent: &Collection, rev: usize) -> Collection {
 
 #[test]
 fn commit_collection_advances_by_cas_and_reads_back() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let a = base();
@@ -50,6 +51,7 @@ fn commit_collection_advances_by_cas_and_reads_back() {
 
 #[test]
 fn commit_collection_refuses_a_version_with_another_id() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let a = base();
@@ -69,6 +71,7 @@ fn commit_collection_refuses_a_version_with_another_id() {
 
 #[test]
 fn commit_collection_refuses_a_wrong_supersedes_edge() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let a = base();
@@ -92,6 +95,7 @@ fn commit_collection_refuses_a_wrong_supersedes_edge() {
 
 #[test]
 fn member_closure_refuses_missing_torn_and_wrong_kind_members() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (m, payloads) = sealed_on(0, None);
@@ -147,6 +151,7 @@ fn member_closure_refuses_missing_torn_and_wrong_kind_members() {
 
 #[test]
 fn commit_collection_stores_new_members_in_the_same_critical_section() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (m, payloads) = sealed_on(0, None);
@@ -208,6 +213,7 @@ fn commit_collection_stores_new_members_in_the_same_critical_section() {
 
 #[test]
 fn history_from_a_fork_reaches_the_main_version_it_forked_from() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let a = base();
@@ -247,6 +253,7 @@ fn history_from_a_fork_reaches_the_main_version_it_forked_from() {
 
 #[test]
 fn two_lineages_share_a_base_until_both_are_forgotten() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (m, payloads) = sealed_on(0, None);
@@ -288,6 +295,7 @@ fn two_lineages_share_a_base_until_both_are_forgotten() {
 
 #[test]
 fn concurrent_commit_collection_loses_no_commit() {
+    if isolated() { return; }
     const N: usize = 8;
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
@@ -319,6 +327,7 @@ pub(super) fn racing_version(parent: &Collection, rev: usize) -> Collection {
 
 #[test]
 fn collection_commit_checks_cas_then_kind_before_version_edges() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (m, payloads) = sealed_on(0, None);
@@ -339,6 +348,7 @@ fn collection_commit_checks_cas_then_kind_before_version_edges() {
 
 #[test]
 fn history_reports_a_torn_predecessor_with_bounded_provenance() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (product, _) = sealed_on(0, None);

@@ -52,6 +52,7 @@ fn nested(repo: &Repository) -> (String, String, String) {
 
 #[test]
 fn gc_marks_through_nested_collections() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (tip, mh, block) = nested(&repo);
@@ -66,6 +67,7 @@ fn gc_marks_through_nested_collections() {
 
 #[test]
 fn gc_aborts_on_a_missing_nested_member_and_names_its_path() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (shared_tip, mh, _) = nested(&repo);
@@ -94,11 +96,13 @@ fn gc_aborts_on_a_missing_nested_member_and_names_its_path() {
 
 #[test]
 fn a_product_ref_pointing_at_a_collection_is_refused() {
+    if isolated() { return; }
     mismatched_ref("product", true);
 }
 
 #[test]
 fn a_collection_ref_pointing_at_a_product_is_refused() {
+    if isolated() { return; }
     mismatched_ref("collection", false);
 }
 
@@ -127,6 +131,7 @@ fn mismatched_ref(record: &str, collection_target: bool) {
 
 #[test]
 fn a_bare_block_recorded_as_product_is_refused() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let address = tessera_core::hash::digest(b"block");
@@ -142,6 +147,7 @@ fn a_bare_block_recorded_as_product_is_refused() {
 
 #[test]
 fn gc_marks_through_collection_members() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let mut members = Vec::new();
@@ -166,6 +172,7 @@ fn gc_marks_through_collection_members() {
 
 #[test]
 fn gc_aborts_on_a_wrong_kind_nested_member_and_names_its_path() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let child = collection("child", vec![]);
@@ -197,6 +204,7 @@ fn gc_aborts_on_a_wrong_kind_nested_member_and_names_its_path() {
 
 #[test]
 fn collection_storage_round_trips_and_replaces_torn_bytes() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let c = collection("empty", vec![]);
@@ -231,6 +239,7 @@ fn collection_storage_round_trips_and_replaces_torn_bytes() {
 
 #[test]
 fn gc_aborts_on_a_torn_nested_member_without_sweeping() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (tip, mh, _) = nested(&repo);
@@ -246,6 +255,7 @@ fn gc_aborts_on_a_torn_nested_member_without_sweeping() {
 
 #[test]
 fn gc_checks_every_shared_members_kind_claim() {
+    if isolated() { return; }
     use tessera_core::collection::MemberKind;
     for wrong_first in [true, false] {
         let dir = tempfile::tempdir().unwrap();
@@ -281,6 +291,7 @@ fn gc_checks_every_shared_members_kind_claim() {
 
 #[test]
 fn gc_follows_collection_edges_and_leaves_missing_edges_open() {
+    if isolated() { return; }
     use tessera_core::provenance::Source;
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
@@ -306,6 +317,7 @@ fn gc_follows_collection_edges_and_leaves_missing_edges_open() {
 
 #[test]
 fn gc_walks_deep_collections_without_a_depth_cutoff() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let mut c = collection("bottom", vec![]);
@@ -321,6 +333,7 @@ fn gc_walks_deep_collections_without_a_depth_cutoff() {
 
 #[test]
 fn collection_pins_are_gc_roots_and_checked_against_their_objects() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (tip, product, _) = nested(&repo);
@@ -341,6 +354,7 @@ fn collection_pins_are_gc_roots_and_checked_against_their_objects() {
 
 #[test]
 fn every_collection_writer_refuses_an_incompatible_layout() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let c = collection("c", vec![]);
@@ -360,6 +374,7 @@ fn every_collection_writer_refuses_an_incompatible_layout() {
 
 #[test]
 fn product_commit_cannot_change_a_collection_lineages_kind() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let tip = repo.put_collection(&collection("c", vec![])).unwrap();
@@ -396,16 +411,19 @@ fn refuse_kind_change(collection_first: bool) {
 
 #[test]
 fn set_ref_cannot_change_collection_to_product() {
+    if isolated() { return; }
     refuse_kind_change(true);
 }
 
 #[test]
 fn set_ref_cannot_change_product_to_collection() {
+    if isolated() { return; }
     refuse_kind_change(false);
 }
 
 #[test]
 fn typed_object_reads_name_an_object_kind_mismatch() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let seal = repo.put_collection(&collection("c", vec![])).unwrap();
@@ -418,6 +436,7 @@ fn typed_object_reads_name_an_object_kind_mismatch() {
 
 #[test]
 fn gc_history_errors_are_bounded_for_two_thousand_versions() {
+    if isolated() { return; }
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init(dir.path()).unwrap();
     let (first, payloads) = sealed_on(0, None);

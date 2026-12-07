@@ -69,8 +69,10 @@ use crate::durable::{create_dirs_durable, remove_file, sync_dir, write_durable_v
 use crate::BlockPayload;
 
 mod collection_commit;
+mod gc_lease;
 mod pins;
 pub use collection_commit::{HistoryEdge, HistoryEntry, NewMember};
+pub use gc_lease::GcReadLease;
 pub use pins::PinTarget;
 
 /// The writer lock file, under the repository root.
@@ -1512,6 +1514,11 @@ mod tests {
             std::io::stdin().read_line(&mut String::new()).unwrap();
         };
         match words[0] {
+            "lease" => {
+                let _lease = repo.gc_read_lease().unwrap();
+                go();
+                say("DONE");
+            }
             "collection-writer" => {
                 let tip = repo.read_ref(L).unwrap().unwrap();
                 let parent = repo.get_collection(&tip).unwrap();
@@ -1665,6 +1672,9 @@ mod tests {
     /// steps is the real one.
     #[test]
     fn a_crash_at_every_step_of_a_commit_leaves_the_old_or_the_new_version() {
+        if isolated() {
+            return;
+        }
         let steps = {
             let dir = tempfile::tempdir().unwrap();
             let (repo, v0) = with_first_version(dir.path());
@@ -1794,6 +1804,9 @@ mod tests {
     /// objects the sweep would take for garbage.
     #[test]
     fn gc_holds_the_writer_lock_for_its_whole_run() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         for (lineage, rev) in [("a", 1), ("b", 2)] {
@@ -1836,6 +1849,9 @@ mod tests {
     /// `gc_holds_the_writer_lock_for_its_whole_run`, each of which fails without its lock.
     #[test]
     fn gc_running_beside_commits_keeps_every_committed_object() {
+        if isolated() {
+            return;
+        }
         const COMMITS: &str = "6";
         let dir = tempfile::tempdir().unwrap();
         let _ = Repository::init(dir.path()).unwrap();
@@ -1912,6 +1928,9 @@ mod tests {
     /// can't start the lineage over and `gc` aborts before deleting anything. `forget` clears it.
     #[test]
     fn an_empty_or_garbage_ref_is_corrupt_not_absent() {
+        if isolated() {
+            return;
+        }
         // A ref written by hand with a trailing newline is still the address it holds.
         let dir = tempfile::tempdir().unwrap();
         let (repo, v0) = with_first_version(dir.path());
@@ -1970,6 +1989,9 @@ mod tests {
     /// having deleted the older versions and the data block), a torn tip, and a torn ancestor.
     #[test]
     fn gc_over_an_unreadable_manifest_deletes_nothing_and_names_it() {
+        if isolated() {
+            return;
+        }
         // The #942 orphan tip, on v0 → v1.
         let dir = tempfile::tempdir().unwrap();
         let (repo, v0) = with_first_version(dir.path());
@@ -2022,6 +2044,9 @@ mod tests {
     /// first, whatever the filesystem's order.
     #[test]
     fn gc_walks_a_tip_another_version_stores_as_a_block() {
+        if isolated() {
+            return;
+        }
         for (holder, tipped) in [("a", "z"), ("z", "a")] {
             let dir = tempfile::tempdir().unwrap();
             let repo = Repository::init(dir.path()).unwrap();
@@ -2052,6 +2077,9 @@ mod tests {
     /// does not abort `gc`: only a manifest it cannot read does.
     #[test]
     fn gc_keeps_a_non_manifest_object_an_edge_pins() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let raw = b"raw vendor bytes, not JSON".to_vec();
@@ -2210,6 +2238,9 @@ mod tests {
 
     #[test]
     fn forget_then_gc_reclaims_exclusive_keeps_shared() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let (m1, p1) = sealed_on(1, None);
@@ -2402,6 +2433,9 @@ mod tests {
     /// written.
     #[test]
     fn a_repository_laid_out_before_975_is_refused() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let (m, p) = sealed_on(0, None);
@@ -2480,6 +2514,9 @@ mod tests {
     }
     #[test]
     fn gc_marks_product_pins_independently_of_lineages() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let (m, payloads) = sealed_on(0, None);
@@ -2503,6 +2540,9 @@ mod tests {
 
     #[test]
     fn stray_entries_in_either_ref_namespace_abort_gc() {
+        if isolated() {
+            return;
+        }
         for (entry, directory) in [
             ("refs/stray", false),
             ("refs/stray", true),
@@ -2529,6 +2569,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlinks_are_not_regular_ref_files() {
+        if isolated() {
+            return;
+        }
         use std::os::unix::fs::symlink;
         for entry in ["refs/lineages/x", "refs/pins/x", "refs/other"] {
             let dir = tempfile::tempdir().unwrap();
@@ -2549,6 +2592,9 @@ mod tests {
 
     #[test]
     fn every_writer_refuses_other_layouts_before_touching_objects_or_tmp() {
+        if isolated() {
+            return;
+        }
         for marker in [
             Some("tessera-repository 1\n"),
             Some("tessera-repository 2\n"),
@@ -2616,6 +2662,9 @@ mod tests {
 
     #[test]
     fn a_crash_at_every_step_of_init_can_be_retried() {
+        if isolated() {
+            return;
+        }
         for nested in [false, true] {
             let steps = {
                 let dir = tempfile::tempdir().unwrap();
@@ -2709,6 +2758,9 @@ mod tests {
     /// the read-only preflight must not replace that check.
     #[test]
     fn init_checks_entries_under_the_writer_lock() {
+        if isolated() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join(LOCK);
         let checks = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -2798,5 +2850,85 @@ mod tests {
             std::fs::read(dir.path().join("layout")).unwrap(),
             b"tessera-repository 2\n"
         );
+    }
+    #[test]
+    fn gc_shared_leases_retain_independent_and_task_lifetimes_without_writes() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let before = ref_state(dir.path());
+        let recording = seam::record_fs();
+        let a = repo.gc_read_lease().unwrap();
+        let b = repo.gc_read_lease().unwrap();
+        let task = a.clone();
+        assert!(recording.events().is_empty());
+        assert_eq!(ref_state(dir.path()), before);
+        let exclusive = File::open(dir.path().join(GC_LOCK)).unwrap();
+        let busy = || {
+            assert!(matches!(
+                exclusive.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ))
+        };
+        busy();
+        drop(a);
+        busy();
+        drop(b);
+        busy();
+        drop(task);
+        exclusive.try_lock().unwrap();
+        assert!(matches!(
+            repo.gc_read_lease(),
+            Err(Error::SnapshotBusy { .. })
+        ));
+        assert_eq!(
+            repo.gc_read_lease().unwrap_err().failure_class(),
+            tessera_core::error::FailureClass::Conflict
+        );
+        exclusive.unlock().unwrap();
+        drop(repo.gc_read_lease().unwrap());
+    }
+
+    #[test]
+    fn gc_shared_lease_cross_process_crash_releases_the_descriptor() {
+        if isolated() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        let mut child = spawn_child(&["lease", dir.path().to_str().unwrap()]);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        wait_for(&mut out, "READY");
+        let exclusive = File::open(dir.path().join(GC_LOCK)).unwrap();
+        assert!(matches!(
+            exclusive.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        exclusive.try_lock().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_shared_lease_uses_read_only_descriptor_and_allows_commits() {
+        if isolated() {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let lock = dir.path().join(GC_LOCK);
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let denied = OpenOptions::new().write(true).open(&lock).expect_err(
+            "0444 did not deny writes (root/CAP_DAC_OVERRIDE); run this fixture unprivileged",
+        );
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+        let lease = repo.gc_read_lease().unwrap();
+        let (m, p) = sealed_on(0, None);
+        repo.commit("while-reading", None, &m, &p).unwrap();
+        drop(lease);
     }
 }
