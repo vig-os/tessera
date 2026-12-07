@@ -21,6 +21,12 @@ pub enum Error {
         reason: String,
     },
 
+    /// A manifest violates its schema-declared planar pyramid, source or recipe contract.
+    #[error("pyramid contract: {reason}")]
+    PyramidContract {
+        /// Actionable description of the violated requirement.
+        reason: String,
+    },
     /// An ordered stored-level sequence violates ADR-0068 geometry requirements.
     #[error("invalid geometry at pyramid level {level}: {reason}")]
     LevelGeometry {
@@ -661,7 +667,8 @@ impl Error {
             | Self::UnsupportedRepositoryLayout { .. }
             | Self::RefKindMismatch { .. }
             | Self::RefTargetUnreadable { .. } => StoreDamaged,
-            Self::LevelGeometry { .. }
+            Self::PyramidContract { .. }
+            | Self::LevelGeometry { .. }
             | Self::SpatialBinding { .. }
             | Self::AmbiguousObjectKind
             | Self::DuplicateMemberReference { .. }

@@ -1,0 +1,20 @@
+{
+  "product": "test:pyramid", "version": "1.0.0",
+  "description": "Test-local planar pyramid contract",
+  "requires_generation": true,
+  "blocks": [{"role":"image","kind":"array","min_count":1,"description":"Numbered slide pyramid levels"}],
+  "fields": [
+    {"id":"sample_model","description":"Explicit sample interpretation","dtype":"string","required":true},
+    {"id":"channel_names","description":"Ordered channel identities","dtype":"json","required":true}
+  ],
+  "pyramid": {
+    "prefix":"image", "axes":["y","x","c"], "spatial_axes":["y","x"], "frame":["um","LPS","scanner"],
+    "model_field":"sample_model", "names_field":"channel_names",
+    "models": {
+      "rgb":{"dtypes":["uint8"],"channels":3,"names":["R","G","B"]},
+      "gray":{"dtypes":["uint8","uint16"],"channels":1,"names":[]},
+      "multichannel":{"dtypes":["uint8","uint16"],"channels":null,"names":[]}
+    },
+    "source_role":"derived_from", "config_keys":["recipe"]
+  }
+}

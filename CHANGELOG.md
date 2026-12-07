@@ -9,12 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional `pyramid` schema key and `PyramidContract` / `SampleModel` exports declare planar pyramid,
+  sample, source-edge structure and recipe constraints; refusals return `Error::PyramidContract` (#1068).
+
 ### Changed
 
 - **Breaking Rust API:** decoder classification now takes an explicit lane; `LANES` replaces the global
   `IN_DIGEST`/`EXCLUDED` tables, and `lane_preimage`/`lane_preimage_in` require the lane argument (#1063).
   `classification` returns typed `Classification` decisions; lane membership uses typed package slices.
   Existing decoder pre-images, digests and corpus seals retain their exact `v2` bytes.
+
+- **Breaking (Rust API):** public `ProductSchema.pyramid` breaks external struct literals (#1068).
+  Add `pyramid: None` to retain existing behavior, or `Some(PyramidContract { .. })` to opt in.
 
 ### Removed
 

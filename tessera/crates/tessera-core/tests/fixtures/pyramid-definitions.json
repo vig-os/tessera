@@ -1,0 +1,6 @@
+[
+  {"pointer": "/pyramid/prefix", "value": "", "reason": "pyramid prefix \"\" must be non-empty"},
+  {"pointer": "/pyramid/models", "value": {}, "reason": "pyramid models must be non-empty"},
+  {"pointer": "/pyramid/models/rgb/dtypes", "value": [], "reason": "model \"rgb\" dtypes must be non-empty"},
+  {"pointer": "/pyramid/models/rgb/channels", "value": 2, "reason": "model \"rgb\" channels Some(2) conflict with fixed names [\"R\", \"G\", \"B\"]"}
+]
