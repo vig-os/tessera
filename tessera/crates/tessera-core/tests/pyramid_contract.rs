@@ -28,98 +28,39 @@ fn check(m: &Manifest) -> tessera_core::Result<()> {
 }
 fn refused(m: &Manifest, text: &str) {
     match check(m).unwrap_err() {
-        Error::PyramidContract { reason } => assert!(reason.contains(text), "{reason}"),
-        other => panic!("expected pyramid contract refusal containing {text:?}, got {other}"),
+        Error::PyramidContract { reason } => assert_eq!(reason, text),
+        other => panic!("expected pyramid contract refusal {text:?}, got {other}"),
     }
 }
 #[test]
-fn blocks() {
-    assert!(check(&slide()).is_ok());
-    for name in ["image/1", "image/00", "other/0"] {
-        let mut m = slide();
-        m.blocks[0].name = name.parse().unwrap();
-        refused(
-            &m,
-            if name == "image/1" {
-                "contiguous"
-            } else {
-                "canonical numbered"
-            },
-        );
+fn refusal_cases() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/pyramid-refusals.json")).unwrap();
+    for case in cases {
+        eprintln!("refusal case: {}", case["name"]);
+        let mut m = serde_json::to_value(slide()).unwrap();
+        *m.pointer_mut(case["pointer"].as_str().unwrap()).unwrap() = case["value"].clone();
+        let m = serde_json::from_value(m).unwrap();
+        refused(&m, case["reason"].as_str().unwrap());
     }
-    let mut m = slide();
-    m.blocks.clear();
-    refused(&m, "contiguous");
     let mut m = slide();
     m.blocks.push(m.blocks[0].clone());
-    refused(&m, "unique arrays");
+    refused(&m, "image levels must be unique arrays");
 }
 #[test]
-fn samples() {
-    for dtype in ["uint16", "int8", "float32", "bool"] {
-        let mut m = slide();
-        m.blocks[0].spec["dtype"] = json!(dtype);
-        refused(&m, "samples");
-    }
-    for model in ["gray", "multichannel"] {
+fn supported_samples() {
+    for model in ["rgb", "gray", "multichannel"] {
         let mut m = slide();
         m.metadata.insert("sample_model".into(), json!(model));
+        if model != "rgb" {
+            m.blocks[0].spec["dtype"] = json!("uint16");
+        }
         if model == "gray" {
             m.blocks[0].spec["shape"][2] = json!(1);
             m.metadata.insert("channel_names".into(), json!(["signal"]));
         }
-        m.blocks[0].spec["dtype"] = json!("uint16");
-        assert!(check(&m).is_ok());
+        check(&m).unwrap();
     }
-    let mut m = slide();
-    m.metadata
-        .insert("channel_names".into(), json!(["B", "G", "R"]));
-    refused(&m, "channel identities");
-    for (key, value) in [
-        ("axes", json!(["c", "y", "x"])),
-        ("spatial_axes", json!(["x", "y"])),
-        ("shape", json!([0, 7, 3])),
-    ] {
-        let mut m = slide();
-        m.blocks[0].spec[key] = value;
-        refused(&m, "layout");
-    }
-}
-#[test]
-fn source() {
-    let mut m = slide();
-    m.sources.clear();
-    refused(&m, "source edge");
-}
-macro_rules! bad_edge {
-    ($name:ident, $key:literal, $value:expr) => {
-        #[test]
-        fn $name() {
-            let mut m = slide();
-            let mut edge = serde_json::to_value(&m.sources[0]).unwrap();
-            edge[$key] = $value;
-            m.sources[0] = serde_json::from_value(edge).unwrap();
-            refused(&m, "source edge");
-        }
-    };
-}
-bad_edge!(wrong_source_role, "role", json!("ingested_from"));
-bad_edge!(empty_source_reference, "reference", json!(""));
-bad_edge!(unpinned_source, "content_hash", json!(null));
-bad_edge!(malformed_source_pin, "content_hash", json!("blake3:bad"));
-bad_edge!(
-    wrong_source_hash_kind,
-    "content_hash",
-    json!(format!("sha256:{}", "a".repeat(64)))
-);
-
-#[test]
-fn recipe() {
-    let mut m = slide();
-    m.generation.as_mut().unwrap().config.remove("recipe");
-    refused(&m, "non-empty recipe entry 'recipe'");
-    m.generation = None;
-    refused(&m, "inline generation config");
 }
 
 fn pyramid() -> Manifest {
@@ -162,38 +103,39 @@ fn stored_multilevel_geometry() {
     );
     assert_eq!(resolved[2].world_frame.affine[3], 6.0);
 }
-fn bad_frame(key: &str, value: &str) {
-    let mut m = slide();
-    m.blocks[0].spec["world_frame"][key] = json!(value);
-    refused(&m, "geometry");
-}
-#[test]
-fn frame_units() {
-    bad_frame("unit", "mm");
-}
-#[test]
-fn frame_convention() {
-    bad_frame("convention", "RAS");
-}
-#[test]
-fn frame_space() {
-    bad_frame("space", "patient");
-}
 #[test]
 fn differing_level_dtype() {
     let mut m = pyramid();
     m.blocks[1].spec["dtype"] = json!("uint16");
-    refused(&m, "level dtypes must agree");
+    refused(
+        &m,
+        "level 1 dtype \"uint16\" differs from level 0 \"uint8\"",
+    );
 }
 #[test]
 fn channel_cardinality_and_duplicates() {
-    for (names, c, reason) in [
-        (json!(["A", "B"]), 3, "samples"),
-        (json!(["A", "A"]), 2, "channel identities"),
+    for (model, names, c, reason) in [
+        (
+            "multichannel",
+            json!(["A", "B"]),
+            3,
+            "level 0 channel_names count is 2, expected 3",
+        ),
+        (
+            "multichannel",
+            json!(["A", "A"]),
+            2,
+            "channel_names [String(\"A\"), String(\"A\")] must be distinct non-empty strings",
+        ),
+        (
+            "gray",
+            json!(["A", "B"]),
+            2,
+            "level 0 model channels is 2, expected 1",
+        ),
     ] {
         let mut m = slide();
-        m.metadata
-            .insert("sample_model".into(), json!("multichannel"));
+        m.metadata.insert("sample_model".into(), json!(model));
         m.metadata.insert("channel_names".into(), names);
         m.blocks[0].spec["shape"][2] = json!(c);
         refused(&m, reason);
@@ -201,29 +143,23 @@ fn channel_cardinality_and_duplicates() {
 }
 
 #[test]
-fn empty_and_scalar_recipe_values() {
-    for value in [
-        json!(null),
-        json!(""),
-        json!(" "),
-        json!([]),
-        json!({}),
-        json!(true),
-        json!(1),
-    ] {
-        let mut m = slide();
-        m.generation
-            .as_mut()
-            .unwrap()
-            .config
-            .insert("recipe".into(), value.clone());
-        refused(
-            &m,
-            if value.is_boolean() || value.is_number() {
-                "object, array or string"
-            } else {
-                "non-empty recipe entry"
-            },
-        );
+fn impossible_definitions() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/pyramid-definitions.json")).unwrap();
+    for case in cases {
+        let pointer = case["pointer"].as_str().unwrap();
+        let reason = case["reason"].as_str().unwrap();
+        let mut v = slide().schema.unwrap();
+        *v.pointer_mut(pointer).unwrap() = case["value"].clone();
+        let schema: tessera_core::ProductSchema = serde_json::from_value(v.clone()).unwrap();
+        for result in [
+            schema.check_definition(),
+            tessera_core::ProductSchema::from_value(&v).map(|_| ()),
+        ] {
+            match result.unwrap_err() {
+                Error::PyramidContract { reason: actual } => assert_eq!(actual, reason),
+                other => panic!("expected pyramid definition refusal, got {other}"),
+            }
+        }
     }
 }

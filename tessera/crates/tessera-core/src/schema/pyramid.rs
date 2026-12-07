@@ -24,6 +24,7 @@ pub struct SampleModel {
 /// Source edges are checked structurally, without resolving or verifying parents. Ingest owns
 /// parent verification and conversion facts (#1078, ADR-0068 step 7). Recipe entries must be
 /// non-empty objects, arrays or strings; booleans and numbers are refused.
+/// Loading refuses empty prefixes, model sets or dtype lists, and incompatible fixed channel names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PyramidContract {
@@ -46,11 +47,46 @@ pub struct PyramidContract {
     /// Required non-empty inline config objects, arrays or strings; booleans/numbers are refused.
     pub config_keys: Vec<String>,
 }
+fn bad(reason: impl Into<String>) -> Error {
+    Error::PyramidContract {
+        reason: reason.into(),
+    }
+}
+fn equal<T: PartialEq + std::fmt::Debug>(i: usize, rule: &str, got: T, want: T) -> Result<()> {
+    if got != want {
+        return Err(bad(format!(
+            "level {i} {rule} is {got:?}, expected {want:?}"
+        )));
+    }
+    Ok(())
+}
 impl PyramidContract {
+    pub(crate) fn check_definition(&self) -> Result<()> {
+        if self.prefix.trim().is_empty() {
+            return Err(bad(format!(
+                "pyramid prefix {:?} must be non-empty",
+                self.prefix
+            )));
+        }
+        if self.models.is_empty() {
+            return Err(bad("pyramid models must be non-empty"));
+        }
+        for (name, model) in &self.models {
+            if model.dtypes.is_empty() {
+                return Err(bad(format!("model {name:?} dtypes must be non-empty")));
+            }
+            if model.channels.is_some_and(|c| {
+                c == 0 || (!model.names.is_empty() && c != model.names.len() as u64)
+            }) {
+                return Err(bad(format!(
+                    "model {name:?} channels {:?} conflict with fixed names {:?}",
+                    model.channels, model.names
+                )));
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn check(&self, m: &Manifest) -> Result<()> {
-        let bad = |reason: &str| Error::PyramidContract {
-            reason: reason.into(),
-        };
         let model = m
             .metadata
             .get(&self.model_field)
@@ -68,9 +104,16 @@ impl PyramidContract {
                 n.as_str()
                     .is_none_or(|s| s.trim().is_empty() || !identities.insert(s))
             })
-            || (!model.names.is_empty() && names != &model.names)
         {
-            return Err(bad("invalid channel identities"));
+            return Err(bad(format!(
+                "channel_names {names:?} must be distinct non-empty strings"
+            )));
+        }
+        if !model.names.is_empty() && names != &model.names {
+            return Err(bad(format!(
+                "channel_names {names:?} must equal {:?}",
+                model.names
+            )));
         }
         let mut levels = BTreeMap::new();
         for b in &m.blocks {
@@ -92,19 +135,29 @@ impl PyramidContract {
                 .world_frame
                 .as_ref()
                 .ok_or_else(|| bad("world_frame is required"))?;
-            if spec.axes != self.axes
-                || spec.shape.len() != 3
-                || spec.shape.contains(&0)
-                || spec.spatial_axes.as_ref() != Some(&self.spatial_axes)
-                || [&wf.unit, &wf.convention, &wf.space]
-                    != [&self.frame[0], &self.frame[1], &self.frame[2]]
-                || !model.dtypes.contains(&spec.dtype)
-                || spec.shape[2] != names.len() as u64
-                || model.channels.is_some_and(|c| c != spec.shape[2])
-            {
-                return Err(bad(
-                    "image layout, geometry or samples violate the declared contract",
-                ));
+            equal(index, "shape rank", spec.shape.len(), 3)?;
+            if spec.shape.contains(&0) {
+                return Err(bad(format!(
+                    "level {index} shape {:?} must have positive extents",
+                    spec.shape
+                )));
+            }
+            equal(index, "axes", &spec.axes, &self.axes)?;
+            let binding = Some(&self.spatial_axes);
+            equal(index, "spatial_axes", spec.spatial_axes.as_ref(), binding)?;
+            equal(index, "frame units", &wf.unit, &self.frame[0])?;
+            equal(index, "frame convention", &wf.convention, &self.frame[1])?;
+            equal(index, "frame space", &wf.space, &self.frame[2])?;
+            let channels = spec.shape[2];
+            equal(index, "channel_names count", names.len() as u64, channels)?;
+            if let Some(c) = model.channels {
+                equal(index, "model channels", channels, c)?;
+            }
+            if !model.dtypes.contains(&spec.dtype) {
+                return Err(bad(format!(
+                    "level {index} dtype {:?} is not allowed: {:?}",
+                    spec.dtype, model.dtypes
+                )));
             }
             levels.insert(index, spec);
         }
@@ -114,8 +167,13 @@ impl PyramidContract {
             ));
         }
         let levels: Vec<_> = levels.into_values().collect();
-        if levels.iter().any(|s| s.dtype != levels[0].dtype) {
-            return Err(bad("level dtypes must agree"));
+        for (index, spec) in levels.iter().enumerate().skip(1) {
+            if spec.dtype != levels[0].dtype {
+                return Err(bad(format!(
+                    "level {index} dtype {:?} differs from level 0 {:?}",
+                    spec.dtype, levels[0].dtype
+                )));
+            }
         }
         resolve_level_geometry(&levels)?;
         let is_hex =
@@ -149,13 +207,13 @@ impl PyramidContract {
                 Some(serde_json::Value::Array(a)) => a.is_empty(),
                 Some(serde_json::Value::Object(o)) => o.is_empty(),
                 Some(serde_json::Value::Bool(_) | serde_json::Value::Number(_)) => {
-                    return Err(bad(&format!(
+                    return Err(bad(format!(
                         "recipe entry '{key}' must be an object, array or string"
                     )));
                 }
             };
             if empty {
-                return Err(bad(&format!("non-empty recipe entry '{key}' is required")));
+                return Err(bad(format!("non-empty recipe entry '{key}' is required")));
             }
         }
         Ok(())

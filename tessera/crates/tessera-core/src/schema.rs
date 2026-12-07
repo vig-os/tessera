@@ -365,10 +365,10 @@ impl ProductSchema {
     /// typed [`crate::Error::Invalid`] naming the first violation. Pyramid declarations also return
     /// [`crate::Error::PyramidContract`], [`crate::Error::LevelGeometry`] or [`crate::Error::SpatialBinding`].
     pub fn validate(&self, m: &Manifest) -> crate::Result<()> {
+        self.check_definition()?;
         if let Some(contract) = &self.pyramid {
             contract.check(m)?;
         }
-        self.check_definition()?;
         self.check_metadata(&m.metadata)?;
         for req in &self.blocks {
             if req.min_count == 0 {
@@ -417,8 +417,11 @@ impl ProductSchema {
     ///
     /// # Errors
     /// [`crate::Error::SchemaField`] naming the schema, the first offending field (declaration
-    /// order) and the rule.
+    /// order) and the rule, or [`crate::Error::PyramidContract`] for an unsatisfiable pyramid declaration.
     pub fn check_definition(&self) -> crate::Result<()> {
+        if let Some(contract) = &self.pyramid {
+            contract.check_definition()?;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for f in &self.fields {
             let duplicate = !seen.insert(f.id.as_str());
@@ -591,6 +594,7 @@ impl ProductSchema {
     /// - [`crate::Error::NewerFormatFields`] naming every unknown key by its path within the schema
     ///   (`fields[0].pattern`, `tables.events.row_count_min`; rendered as
     ///   [`crate::Manifest::newer_fields`] renders them).
+    /// - [`crate::Error::PyramidContract`] for an unsatisfiable pyramid declaration.
     pub fn from_value(v: &serde_json::Value) -> crate::Result<Self> {
         Self::checked(v, &FieldPath::root())
     }
@@ -601,6 +605,9 @@ impl ProductSchema {
         let (schema, newer) = Self::parse_view(v)?;
         let newer: Vec<FieldPath> = newer.iter().map(|p| at.join(p)).collect();
         crate::manifest::refuse_newer(&crate::field_path::render(&newer))?;
+        if let Some(contract) = &schema.pyramid {
+            contract.check_definition()?;
+        }
         Ok(schema)
     }
 
