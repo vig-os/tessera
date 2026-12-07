@@ -117,6 +117,7 @@ pub fn backends_disabled() -> Vec<&'static str> {
 ///   the sealed triple.
 /// - the in-tree parsers (`nifti`, `raw`, `blob`) have no third-party decoder to name. Their version
 ///   *is* the tessera version already on the first line.
+///
 /// Resolution failures propagate as [`tessera_core::Error::DecoderResolution`] (`RuleRefusal`).
 /// `Ok(None)` retains the existing absence semantics for in-tree or unavailable version information.
 pub fn backend_version(name: &str) -> tessera_core::Result<Option<String>> {
