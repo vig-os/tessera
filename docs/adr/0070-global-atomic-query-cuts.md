@@ -214,6 +214,21 @@ metadata publication/sync cost, even though it never commits the client's rows. 
 A record frame binds format version, domain ID, segment ID, C, previous-record digest, transaction ID,
 record kind (transaction or abort), canonical metadata length, payload length and a BLAKE3 digest of
 header/metadata/payload.
+
+**Amended by ADR-0072 (2026-12-07; owner-accepted framing amendment).**
+[ADR-0072 D3](0072-commit-log-journal.md#d3--accepted-adr-0070-p2-amendment-framing-bounds-and-byte-budget)
+specifies the accepted compact P2 framing: domain/segment UUIDs are segment-descriptor and AEAD/header-digest
+context, not repeated frame fields; the predecessor full record digest is folded into that context. M/P are
+u32; a 16-byte header digest detects random corruption before length/EOF decisions. The full 256-bit record
+chain, checkpoint/token commitments and XChaCha20-Poly1305 still provide cryptographic integrity.
+**Accepted metadata exposure — owner confirmed at acceptance (2026-12-07):** plaintext frame fields are magic,
+version, record kind (Txn/Abort), reserved byte, C, client UUID, request number, M/P, header digest, nonce/tag
+and full record digest. Public descriptor fields are version, domain/segment UUIDs, frame_version, key_id,
+first_c and predecessor, plus descriptor hashes/inventory physical generations, closed lengths and ciphertext
+commitments. Checkpoint/intent envelope key IDs, nonces/tags, stored lengths and ciphertext locators are also
+public routing metadata. P2 must implement/test this hand-off before layout-4 release. ADR-0072 was
+accepted by owner decision on 2026-12-07, including this exposure list and record-kind/client correlation.
+
 Metadata declares complete collection coverage. Validate lengths against declared resource limits before allocation.
 Record order is contiguous and hash chained; payload schemas and per-source born digests are checked before use. This
 detects corruption and torn writes; it is not authentication against an authorized malicious writer. Each admitted
@@ -434,7 +449,7 @@ Subsequent steps may be separate PRs; global-cut query admission ships only afte
 | Step | Change | Depends on | Line cap |
 |---|---|---|---|
 | P1 | Domain identity, layout 4 and stable coordinator fence, strict open tests | ADR-0069 steps 1–3 | 300 |
-| P2 | Framed domain record, sequence/length/hash validation and corruption tests | P1; #905 encoding | 400 |
+| P2 | Compact framed record, header/AEAD context and sequence/length/hash corruption tests | P1; #905 encoding | 400 |
 | P3 | Catalog/CAS, no file bypass; cross-domain commit refusal/tests | P2; ADR-0067 CAS | 400 |
 | P4 | Durable publication/abort lookup, client state and fatal-exit tests | P3; #905 | 400 |
 | P5 | Prepared catalog publication and memory reservation/replay fence | P4; ADR-0071 S1–S7 | 350 |
