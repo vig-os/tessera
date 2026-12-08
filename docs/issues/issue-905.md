@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-18T20:04:30Z
-updated: 2026-12-01T03:43:59Z
+updated: 2026-12-07T23:02:38Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/905
-comments: 7
+comments: 8
 labels: feature, area:io, adr
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-07T11:00:01.750Z
+synced: 2026-12-08T12:50:15.569Z
 ---
 
 # [Issue 905]: [feat(io): a commit log for small keyed commits — append as the commit point, replay on open, flush into a #781 delta](https://github.com/vig-os/tessera/issues/905)
@@ -1038,4 +1038,22 @@ option 1 or an owner on option 2 — and this request does not reopen it.
 
 
 
+
+---
+
+# [Comment #8]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 11:02 PM_
+
+ADR-0072 (Accepted 2026-12-07, PR #1163) implementation steps:
+- J1 #1199, J2 #1200, J3 #1201, J4 #1202
+- J-E #1203
+- J5 #1204, J6 #1205
+- J-R1 #1206, J-R2 #1207
+- J7 #1208, J8 #1209
+- J-G #1210
+- J9 #1211
+- J10 #1212 (post-mvp)
+
+J1–J3 pair with ADR-0070 P2 (P2a, P2b, P2c) on draft PR #1160.
 

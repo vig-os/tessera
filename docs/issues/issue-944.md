@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-21T02:13:13Z
-updated: 2026-12-07T00:11:10Z
+updated: 2026-12-07T23:02:39Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/944
-comments: 2
+comments: 4
 labels: feature, area:io, adr
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: 1098, 1099, 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1128, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1148, 1149
-synced: 2026-12-07T10:59:58.462Z
+synced: 2026-12-08T12:50:12.082Z
 ---
 
 # [Issue 944]: [feat(io): one provider for a keyed collection — statement snapshot, the visibility rule for deltas, declared semantics for combined graph, vector and relational queries (extends ADR-0062)](https://github.com/vig-os/tessera/issues/944)
@@ -186,4 +186,43 @@ Each issue body carries the per-step budget, resolved depends-on, and acceptance
 | S16 | #1148 | #1147 |
 | S17 | #1149 | #1147, #1148 |
 
+
+---
+
+# [Comment #3]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:46 PM_
+
+**MVP cut (owner decision 2026-12-07).** Formats and identities that land on disk or in a digest are built correctly now. Capability that can come later without a format change, tuning, and proof harnesses are deferred under the `post-mvp` label: still filed, not dispatched.
+
+**Mainline:**
+- **WSI:** ADR-0068 through the OME-Zarr ingest lane.
+- **Streaming query path (#666):** steps 0–12 and 14–21 (#1164–#1176, #1178–#1185).
+- **Commit log (#905):** ADR-0072, with budget option B, then its J-steps. **ADR-0070:** P1–P14 (#1117–#1130).
+- **ADR-0071:** S1–S3 (#1133–#1135). A query over its memory budget gets a typed refusal; it does not spill yet.
+- **ADR-0069:** steps 4–10 (#1101–#1107).
+
+**post-mvp (33 issues):**
+- ADR-0071 S4–S17 (#1136–#1149): encrypted spill and the spilling operators.
+- ADR-0069 steps 11–19 (#1108–#1116): spill integration, caller deltas, the vector, BM25, graph and hybrid adapters, the conformance suite, and doc pointers.
+- ADR-0070 P15 and P16 (#1131, #1132): cost measurement and doc pointers.
+- #666 steps 13, 22 and 23 (#1177, #1186, #1187): the byte-equality gate, the pushdown property matrix, and the ksb memory proofs.
+- Review-nit issues: #1156, #1159, #1161, #1097, #1095.
+
+**Before dispatching anything that depends on a deferred step:** check that its MVP path ends in a typed refusal, not a gap, so the deferred work can still be added later without a format change.
+
+
+---
+
+# [Comment #4]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 11:02 PM_
+
+**MVP-cut tension, owner ruling needed before ADR-0070 P5.** ADR-0070 P5 (#1121) and ADR-0072 J5 (#1204) both list "ADR-0071 S1–S7" as a dependency. The MVP cut (2026-12-07) keeps S1–S3 mainline and labels S4–S7 (encrypted spill) post-mvp.
+
+Options:
+- **(A) Amend the two plan rows.** P5 and J5 depend on S1–S3 only (admission, grants, reservations). Replay or prepared state that exceeds its reservation fails with a typed refusal, and spill plugs in later at the same point. P1–P7 then ships without spill.
+- **(B) Pull S4–S7 into the MVP.** Encrypted spill runs and their cleanup become mainline before P5.
+
+Architect recommendation: **A**. It keeps the cut and keeps the path open, which is the cut's own rule. The cost is a small amendment to the ADR-0070/0072 plans. I'll ask when P5 is next.
 

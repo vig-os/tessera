@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-11T01:35:24Z
-updated: 2026-11-11T01:35:24Z
+updated: 2026-12-07T15:21:26Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/824
-comments: 0
+comments: 1
 labels: bug, priority:medium, area:integrity
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-11T08:50:30.783Z
+synced: 2026-12-08T12:50:17.170Z
 ---
 
 # [Issue 824]: [bug(format): .tsra zip bytes differ per run — aux/provenance.json ingested_at is wall-clock, ignores --timestamp](https://github.com/vig-os/tessera/issues/824)
@@ -42,4 +42,15 @@ Ingest any DICOM series twice, e.g. a public TCIA ACRIN-NSCLC-FDG-PET CT (DOI 10
 ## Changelog Category
 
 Fixed
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:21 PM_
+
+Reproduced on the released alpha.9 binary, and it also happens on the `--spec` path. Two runs on identical inputs give the same `manifest_hash` but a different file sha256 (`308d39…` vs `7282f6…`), even though the example spec's comment promises "byte-identical `.tsra` files". `aux/provenance.json` also records the host name, which leaks the CI runner's hostname into a published artefact.
+
+This blocks using `.tsra` as a published data-release package (vig-os/devkit#1754). GitHub/HF/OCI all compute sha256 over the file bytes, and a release pipeline needs that digest to be reproducible, or at least attestable after a single deterministic pack + sign step. Please honour `--timestamp` / `SOURCE_DATE_EPOCH` for `ingested_at`, and make the host field opt-in.
+
 
