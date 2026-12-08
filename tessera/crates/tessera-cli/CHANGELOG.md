@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10](https://github.com/vig-os/tessera/compare/tessera-cli-v0.1.0-alpha.9...tessera-cli-v0.1.0-alpha.10) - 2026-12-08
+
+### Added
+
+- *(io)* scaffold durable GC lease layout 3
+
+### Other
+
+- *(deps)* align the SQL query boundary on Arrow 59
+- *(deps)* upgrade SQL dependencies and generated files to DataFusion 55
+- *(ingest)* wire lane identity into decoder classification
+- *(ingest)* prepare fallible decoder and backend APIs
+
 ## [0.1.0-alpha.9](https://github.com/vig-os/tessera/compare/tessera-cli-v0.1.0-alpha.8...tessera-cli-v0.1.0-alpha.9) - 2026-12-06
 
 ### Added
