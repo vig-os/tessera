@@ -312,9 +312,25 @@ mod tests {
             "zstd=",      // ditto
             "flate2=",    // ditto
             "crc32fast=", // page checksums
-            "chrono-tz=", // §6a names this as hazard H1's mechanism
         ] {
             assert!(p.contains(want), "the parquet lane must pin {want}: {p}");
+        }
+        // H1 takes raw ticks: the shipped reader never executes timezone resolution (#1164).
+        for decoder in [Decoder::PARQUET, Decoder::ARROW_IPC] {
+            let pins = decoder.feature_preimage().unwrap().unwrap();
+            for absent in ["chrono-tz=", "phf=", "phf_shared="] {
+                assert!(!pins.contains(absent), "unexecuted timezone pin: {pins}");
+            }
+        }
+        let ipc = Decoder::ARROW_IPC.feature_preimage().unwrap().unwrap();
+        for absent in [
+            "lz4_flex=",
+            "twox-hash=",
+            "zstd=",
+            "zstd-safe=",
+            "zstd-sys=",
+        ] {
+            assert!(!ipc.contains(absent), "disabled IPC codec pin: {ipc}");
         }
     }
 

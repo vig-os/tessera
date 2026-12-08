@@ -20,7 +20,7 @@
 
 use tessera_ingest::backends::backend_version;
 use tessera_ingest::decode_path::{
-    declared_lane_roots, lane_preimage, parse_lock, resolve, Pkg, LANES,
+    declared_lane_roots, lane_preimage, parse_lock, resolve, resolve_edge, Pkg, LANES,
 };
 use tessera_ingest::decoder::{Decoder, ALL};
 
@@ -35,10 +35,14 @@ fn this_checkout() -> (String, Vec<Pkg>, String) {
     (cargo_toml, parse_lock(&lock), lock)
 }
 
-/// The version this checkout's lockfile resolved for `krate`.
+/// The version this checkout links through ingest's own dependency edge.
 fn locked_version(pkgs: &[Pkg], krate: &str) -> String {
-    resolve(pkgs, krate, None)
-        .unwrap_or_else(|e| panic!("{krate} resolves at exactly one version: {e}"))
+    let ingest = resolve(pkgs, "tessera-ingest", None).expect("workspace ingest package");
+    let mut edges = ingest.deps.iter().filter(|edge| edge.name == krate);
+    let edge = edges.next().expect("ingest backend dependency");
+    assert!(edges.next().is_none(), "ambiguous ingest edge for {krate}");
+    resolve_edge(pkgs, edge)
+        .unwrap_or_else(|e| panic!("ingest's {krate} dependency must resolve: {e}"))
         .version
         .clone()
 }

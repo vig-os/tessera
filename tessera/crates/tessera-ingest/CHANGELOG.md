@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Decoder identity** (#1164): Arrow IPC and Parquet remove unexecuted `chrono-tz`, `phf` and `phf_shared`
+  after the DataFusion 55 topology change. Arrow IPC also drops disabled compression pins; Parquet keeps its codecs.
+  The shipped reader takes raw timestamp ticks, so decoded values, `id` and `content_hash` are unchanged.
+  Arrow IPC digest changes from
+  `blake3:3db1aede7b4889120279ff7c16327707e13526f9a49966988e6e24c83716dc10` to
+  `blake3:c541a51be235cdc0900d2312e573e80327bf0ee0bc1163df34d732a909874808`.
+  Parquet digest changes from
+  `blake3:e59da98e348739271aec8c6b5e65430084f6a06529466e0f2ca35ef57667c9e8` to
+  `blake3:4c641b6fb3ceb86042bebde082c6309abf6ff25dc87c97e0e41d6b382aa034e9`.
+  Only the conformance records `ingest_parquet_scalars`, `ingest_parquet_nulls`, `ingest_parquet_floats`,
+  `ingest_parquet_dictionary`, `ingest_parquet_plain_strings`, `ingest_parquet_tiny_row_groups` and
+  `ingest_arrow_ipc_scalars` change their manifest seals and decoder triples. Other lane goldens and the
+  twenty tracked `.tsra` products are unchanged.
+
 - Compiled decoding/gate share declared-root identity classification; invalid identities refuse (#1064, part 2c).
   **Rust migration:** `resolve`/`closure` return `Result`; replace `lane_preimage_in` with
   `lane_preimage(&pkgs, &keyed_roots, &declaration) -> Result<String>`. Existing seal bytes are unchanged.

@@ -218,13 +218,40 @@ a version-matching exercise. Hiding DataFusion behind a SQL-string API would mak
 the main consumer, who joins Tessera tables with their own tables and UDFs (#657 adds UDF versions to the
 recipe). Exposing without a re-export makes every consumer guess the right major.
 
+### Arrow boundary after #1164
+
+DataFusion 55.3.0 and Vortex 0.93 share Arrow 59.3.2. The existing CLI SQL adapter constructs
+Arrow 59 batches from `ColumnData` for DataFusion's `MemTable`; the streaming provider remains future work.
+Ingest and its benchmark fixtures retain the workspace's exact Arrow/Parquet 58.4.2 pins. No Arrow 58
+batch crosses into the SQL adapter. Upgrading ingest is a separate decoder/corpus event under ADR-0068.
+
+The shipped CLI enables `full,static-hdf5`, without `sql`. Previously enabling SQL also enabled
+Arrow 58 `chrono-tz` and `canonical_extension_types` through DataFusion 54. With DataFusion 55,
+SQL-on ingest now matches the shipped SQL-off feature set: neither feature is enabled on Arrow 58.
+Arrow 59 gains `chrono-tz` with SQL; its canonical extension types were already enabled by Vortex.
+Ingest reads raw timestamp ticks and extension metadata rather than invoking those optional APIs.
+Gate B records the graph change; `ingest-gate-a-sql` compares regenerated corpus bytes and decoder
+pre-images/digests with the goldens, guarding values and identity across SQL unification.
+
+The #1164 migration records a decoder-identity event for Arrow IPC and Parquet: their old lock closures
+claimed `chrono-tz` and its `phf` implementation despite the shipped reader never compiling them.
+Those selectors leave both lanes. Arrow IPC also loses `lz4_flex`, `twox-hash`, `zstd`, `zstd-safe`
+and `zstd-sys`: its shipped `arrow-ipc` enables neither compression feature; disabled readers return
+an explicit feature-required error (`arrow-ipc 58.4.2`, `src/compression.rs:269,312`). Parquet keeps
+its own enabled codecs. The schema JSON closure was already excluded: ingest reads FlatBuffers and
+raw extension metadata, not canonical extension JSON (`arrow-schema 58.4.2`, `Cargo.toml:42`;
+`tessera-ingest/src/arrow_table.rs:445`). Obsolete excluded selectors leave each lane as well.
+No new executed crate is introduced. The two pre-images and seven conformance manifest seals change;
+all decoded content, product IDs, other lane goldens and twenty tracked `.tsra` products stay unchanged.
+
 ### The version policy
 
-1. **One DataFusion major at a time**, declared caret-on-major (`datafusion = "54"`, the CLI's current
+1. **One DataFusion major at a time**, declared caret-on-major (`datafusion = "55"`, the CLI's current
    requirement, `tessera-cli/Cargo.toml:58`). The lockfile pins the exact version. Features stay minimal:
    `default-features = false, features = ["sql", "recursive_protection"]`, as today.
-2. **DataFusion's arrow major must equal Vortex's.** Two arrow majors cannot link in one graph
-   (`RecordBatch` is a different type in each; `tessera-cli/Cargo.toml:53-57`). So a DataFusion major
+2. **DataFusion's arrow major must equal Vortex's at the query boundary.** A `RecordBatch` from one
+   major cannot be passed to the other. Independent ingest dependencies may coexist in the graph.
+   So a DataFusion major
    that moves arrow waits for a Vortex release on the same arrow major. That ordering is a constraint
    to state, not to work around.
 3. **A DataFusion major is a breaking `tessera-query` change**, committed as `feat(query)!: …` with the
@@ -234,8 +261,8 @@ recipe). Exposing without a re-export makes every consumer guess the right major
    should. The recommendation is that `tessera-query` leaves the unified version at the 1.0 cut and keeps
    its own line. That is an exception to ADR-0052 §2, so it is filed for the owner as #673.
 5. **MSRV.** No crate declares `rust-version` today and the toolchain is `stable` from the flake
-   (`tessera/rust-toolchain.toml`). DataFusion 54 requires **1.88.0** (`datafusion-54.0.0/Cargo.toml`
-   `rust-version`) and Vortex 0.75 requires **1.91.0** (Vortex workspace `rust-version`), so DataFusion adds
+   (`tessera/rust-toolchain.toml`). DataFusion 55 requires **1.94.0** (`datafusion-55.3.0/Cargo.toml`
+   `rust-version`) and Vortex 0.93 requires **1.95** (Vortex workspace `rust-version`), so DataFusion adds
    no constraint today. A DataFusion bump that raises its floor above the flake's toolchain waits for the
    toolchain. Whether the workspace should declare an MSRV at all is #674.
 
@@ -981,7 +1008,7 @@ projection, and it verifies decoded values, not stored bytes.
 
 | Option | Verdict |
 |---|---|
-| **`VerifyBlocks`:** hash every block the scan touches before emitting any of its rows | **default** (object store: #672) |
+| **`VerifyBlocks`:** hash touched blocks before emitting their rows | **default** (object store: #672) |
 | **`SealOnly`:** the manifest seal at open only (`container.rs:399-404`); payloads not hashed | explicit opt-out |
 | Verify after emitting a block's rows | rejected |
 | Verify per segment / per row group | rejected (no such digest in the format) |
@@ -1367,7 +1394,7 @@ work named beside it, not the acceptance.
 | #674 | A declared workspace MSRV now that DataFusion is public API (§2) | 1.0 / API freeze |
 | #675 | The indexed column recorded in the table `.cidx` spec at the ADR-0059 event (§4, §5) | `.cidx` spec change |
 
-#672 decides only which mode an object-store source gets when the caller names none. Under either answer
+Issue #672 decides only which mode an object-store source gets when the caller names none. Under either answer
 the spool, its slot rule and the key-mode pre-pass stay as stated, defined for `VerifyBlocks`, and
 `SealOnly` stays a labelled mode with its own costs (§7); if #672 picks `SealOnly`, the object-store
 statements of this ADR that call `VerifyBlocks` the object-store default change to name it an opt-in,
@@ -1378,6 +1405,6 @@ key-mode pruning uses the `row_index` convention as §5 states.
 
 Issue #654, the architect's triage comment of 2026-10-25 and the owner's decisions of 2026-10-26
 ([comment](https://github.com/vig-os/tessera/issues/654#issuecomment-6423805993)) · #251 · #225 · #627 ·
-#632 · #657 ·
+Issues #632 · #657 ·
 ADR-0026 · ADR-0034 · ADR-0049 · ADR-0052 · ADR-0057 · ADR-0059 · `tessera-cli/src/sql.rs` ·
 `tessera-io/src/{table,multiblock,container,cloud}.rs` · `tessera-core/src/chunk_index.rs`.

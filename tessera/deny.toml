@@ -75,7 +75,7 @@ ignore = [
     #     binary, tessera-py included.
     #   - dicom-core 0.10 → dicom-* → tessera-ingest.
     #   - object_store 0.14: tessera-io `cloud` feature and a tessera-cli dev-dependency.
-    #   - datafusion 54, arrow-* 58.3, object_store 0.13.2, chrono-tz: tessera-cli `sql` feature only.
+    #   - datafusion 55, arrow-* 59.3.2, object_store 0.14, chrono-tz: tessera-cli `sql` feature only.
     # Remove when that cargo tree comes back empty (arrow-rs, dicom-rs, object_store and datafusion all
     # off chrono) or the advisory is withdrawn: vig-os/tessera#899.
     "RUSTSEC-2026-0543",
@@ -83,7 +83,7 @@ ignore = [
     # it inherits RUSTSEC-2026-0543: all versions affected, no safe upgrade. No tessera crate uses it
     # directly. Every path (`cargo tree -i humantime -e normal,build,dev --workspace --all-features`):
     #   - object_store 0.14: tessera-io `cloud` feature and a tessera-cli dev-dependency.
-    #   - object_store 0.13.2 → datafusion 54: tessera-cli `sql` feature only.
+    #   - object_store 0.14 → datafusion 55: tessera-cli `sql` feature only.
     #   - trycmd 0.15 (directly and via humantime-serde): tessera-cli dev-dependency, tests only.
     # Remove when that cargo tree comes back empty or the advisory is withdrawn: vig-os/tessera#899.
     "RUSTSEC-2026-0542",
