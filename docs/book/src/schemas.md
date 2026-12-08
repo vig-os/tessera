@@ -115,3 +115,13 @@ A product name the registry does not know is **allowed** — the field stays abs
 nothing validates it. That is deliberate (ADR-0029's permissive escape hatch): a domain Tessera has never
 heard of should not have to patch the registry to store its data. You lose the schema guarantees, not the
 ability to seal.
+
+### Whole-slide pyramid schema (ADR-0068)
+
+Built-in `wsi` 1.0.0 describes slide pyramids with explicit channel identities, stored physical geometry,
+scanner metadata tiers and conversion provenance. Cells, polygons and embeddings use consumer schemas.
+See the [normative WSI contract][wsi-contract]
+for sample formats, level constraints and required recipe entries. Source checks are structural here;
+parent verification and conversion facts belong to step 7 (#1078). No OME-Zarr ingest route is added here.
+
+[wsi-contract]: https://github.com/vig-os/tessera/blob/dev/tessera/docs/SPEC.md#whole-slide-pyramid-schema-adr-0068

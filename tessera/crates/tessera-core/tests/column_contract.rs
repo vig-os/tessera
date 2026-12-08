@@ -16,7 +16,8 @@ const BUILTIN_DIGESTS: &str = include_str!("fixtures/builtin-schema-digests.txt"
 /// Every builtin schema serialises to the bytes it had before `tables`/`arrays` existed, so every
 /// schema already embedded in a sealed `.tsra` keeps its bytes and its seal. Two digests moved on
 /// purpose since (#895): `recon` 1.1 declares ranges on `kvp` and `slice_thickness`, and `sim` 1.1
-/// declares `seed` a decimal string. A move anywhere else is a change no schema asked for.
+/// declares `seed` a decimal string. ADR-0068 adds the deliberate `wsi` 1.0.0 identity pin;
+/// all preceding pins stay unchanged. A move anywhere else is a change no schema asked for.
 #[test]
 fn builtin_schemas_serialise_byte_identically() {
     let r = SchemaRegistry::builtin();
