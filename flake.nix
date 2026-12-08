@@ -675,9 +675,11 @@
         };
 
         # The Python extension module (#210). crane doesn't install cdylibs by default, so copy the
-        # built `lib_native.so` → `_native.so` into $out/lib — the `tessera._native` extension that the
-        # pure-Python `tessera/__init__.py` wraps. pyo3's abi3 feature builds without a runtime
-        # interpreter, so no python is needed at compile time.
+        # built `lib_native${hostPlatform.extensions.sharedLibrary}` (`.so` on Linux, `.dylib` on
+        # Darwin — #1214) → `_native.so` into $out/lib. Python's extension suffix for a C extension
+        # is `.so` on macOS too, so the file name stays `_native.so` on both systems — the
+        # `tessera._native` extension that the pure-Python `tessera/__init__.py` wraps. pyo3's abi3
+        # feature builds without a runtime interpreter, so no python is needed at compile time.
         tessera-py-lib = craneLib.buildPackage (commonArgs // {
           inherit cargoArtifacts;
           pname = "tessera-py";
@@ -685,7 +687,7 @@
           doCheck = false;
           postInstall = ''
             mkdir -p $out/lib
-            cp target/release/lib_native.so $out/lib/_native.so
+            cp target/release/lib_native${pkgs.stdenv.hostPlatform.extensions.sharedLibrary} $out/lib/_native.so
           '';
         });
 
@@ -731,13 +733,26 @@
         # with NO native deps (tessera-core + tessera-io only — no libhdf5), so the wheel is just the
         # crane-built `_native.so` + the pure-Python `tessera/` wrapper, assembled and `wheel pack`ed.
         # abi3-py39 → one wheel serves CPython ≥3.9 (tag `cp39-abi3`). The platform tag is the honest
-        # `linux_<arch>` — this is a nix build, not a manylinux one; auditwheel/manylinux repair for a
-        # PyPI upload is a deliberate follow-up (the wheel installs & imports in a compatible-glibc env
-        # today, which the `tessera-wheel-import` check proves).
+        # `linux_<arch>` on Linux / `macosx_<min>_<arch>` on Darwin — this is a nix build, not a
+        # manylinux / macOS-portable one; auditwheel/delocate repair for a PyPI upload is a
+        # deliberate follow-up (the wheel installs & imports in a compatible env today, which the
+        # `tessera-wheel-import` check proves). #1214 lifted the darwin platform tag.
         tessera-wheel = let
           pyVersion = "0.1.0a1"; # PEP 440 form of the workspace 0.1.0-alpha.1
           arch = pkgs.stdenv.hostPlatform.parsed.cpu.name; # x86_64 / aarch64
-          wheelName = "tessera-${pyVersion}-cp39-abi3-linux_${arch}.whl";
+          # Wheel platform tag: `linux_<arch>` on Linux; on Darwin the canonical
+          # `macosx_<min_version>_<arch>` where `aarch64` becomes `arm64` and `.` becomes `_`.
+          # The nix stdenv's darwinMinVersion is what MACOSX_DEPLOYMENT_TARGET already pins the
+          # built binaries to, so pip's compatibility tags on the host accept the wheel.
+          platformTag =
+            if pkgs.stdenv.hostPlatform.isDarwin then
+              let
+                macArch = if arch == "aarch64" then "arm64" else arch;
+                macMin = builtins.replaceStrings [ "." ] [ "_" ]
+                  pkgs.stdenv.hostPlatform.darwinMinVersion;
+              in "macosx_${macMin}_${macArch}"
+            else "linux_${arch}";
+          wheelName = "tessera-${pyVersion}-cp39-abi3-${platformTag}.whl";
         in
         pkgs.runCommand "tessera-wheel-${pyVersion}"
           {
@@ -772,7 +787,7 @@
           Wheel-Version: 1.0
           Generator: tessera-nix
           Root-Is-Purelib: false
-          Tag: cp39-abi3-linux_${arch}
+          Tag: cp39-abi3-${platformTag}
           EOF
 
           # `wheel pack` (re)generates the RECORD (sha256 + size per file) and zips deterministically.

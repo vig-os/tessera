@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `packages.wheel` on Darwin: `tessera-py-lib` now copies `lib_native.dylib` (not `.so`) into
+  `_native.so`, and the wheel's platform tag is `macosx_<min>_<arch>` instead of `linux_<arch>`, so
+  `nix build .#packages.aarch64-darwin.wheel` and the `tessera-wheel-import` check pass on
+  aarch64-darwin (#1214).
+
 ### Security
 
 ## [0.1.0-alpha.9] - 2026-12-06
