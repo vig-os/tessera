@@ -1,0 +1,43 @@
+{
+  "assets": [
+    {
+      "name": "dist-manifest.json"
+    },
+    {
+      "name": "sha256.sum"
+    },
+    {
+      "name": "source.tar.gz"
+    },
+    {
+      "name": "source.tar.gz.sha256"
+    },
+    {
+      "name": "tessera-cli-aarch64-apple-darwin.tar.xz"
+    },
+    {
+      "name": "tessera-cli-aarch64-apple-darwin.tar.xz.sha256"
+    },
+    {
+      "name": "tessera-cli-aarch64-unknown-linux-gnu.tar.xz"
+    },
+    {
+      "name": "tessera-cli-aarch64-unknown-linux-gnu.tar.xz.sha256"
+    },
+    {
+      "name": "tessera-cli-installer.sh"
+    },
+    {
+      "name": "tessera-cli-x86_64-apple-darwin.tar.xz"
+    },
+    {
+      "name": "tessera-cli-x86_64-apple-darwin.tar.xz.sha256"
+    },
+    {
+      "name": "tessera-cli-x86_64-unknown-linux-gnu.tar.xz"
+    },
+    {
+      "name": "tessera-cli-x86_64-unknown-linux-gnu.tar.xz.sha256"
+    }
+  ]
+}

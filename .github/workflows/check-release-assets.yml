@@ -1,0 +1,33 @@
+name: Check release assets
+"on":
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - dist-workspace.toml
+      - .github/workflows/release.yml
+      - .github/workflows/check-release-assets.yml
+      - scripts/check-release-assets.py
+      - scripts/release-assets.txt
+      - scripts/tests/fixtures/release-alpha*.json
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test exact asset inventory
+        run: python3 scripts/check-release-assets.py --self-test
+      - name: Verify published release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_PLAN: ${{ inputs.plan }}
+        run: |
+          python3 scripts/check-release-assets.py --verify-plan
