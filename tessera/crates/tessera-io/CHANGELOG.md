@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10](https://github.com/vig-os/tessera/compare/tessera-io-v0.1.0-alpha.9...tessera-io-v0.1.0-alpha.10) - 2026-12-08
+
+### Added
+
+- *(io)* fence GC behind nonblocking exclusive leases
+- *(io)* retain shared snapshot GC leases
+- *(io)* scaffold durable GC lease layout 3
+
+### Other
+
+- *(io)* scan-local Vortex session setup (#666 step 8) ([#1197](https://github.com/vig-os/tessera/pull/1197))
+- *(io)* own scan-local Vortex sessions
+
 ### Added
 
 - Metadata-only scan planning with validated window budgets and capped, ordered partitions (#1165).

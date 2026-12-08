@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10](https://github.com/vig-os/tessera/compare/tessera-core-v0.1.0-alpha.9...tessera-core-v0.1.0-alpha.10) - 2026-12-08
+
+### Added
+
+- *(core)* built-in wsi product schema (ADR-0068 step 3 part 2) ([#1157](https://github.com/vig-os/tessera/pull/1157))
+- *(io)* scan budgets and metadata-only planning
+- *(io)* fence GC behind nonblocking exclusive leases
+- *(io)* retain shared snapshot GC leases
+- *(io)* scaffold durable GC lease layout 3
+- *(core)* pyramid product constraints (ADR-0068 step 3, part 1)
+
+### Fixed
+
+- *(core)* distinguish pyramid refusals and validate definitions
+- *(ingest)* harden lane resolution diagnostics and API notes
+
+### Other
+
+- *(ingest)* add fallible lane package resolution
+
 ### Added
 
 - `Error::DecoderResolution` reports missing, malformed or ambiguous decoder package resolution (#1064),

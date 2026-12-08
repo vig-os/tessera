@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10](https://github.com/vig-os/tessera/compare/tessera-ingest-v0.1.0-alpha.9...tessera-ingest-v0.1.0-alpha.10) - 2026-12-08
+
+### Fixed
+
+- *(ingest)* harden lane resolution diagnostics and API notes
+
+### Other
+
+- *(ingest)* record the reviewed decoder identity event
+- *(ingest)* wire lane identity into decoder classification
+- *(ingest)* isolate malformed version refusals
+- *(ingest)* resolve renamed lane dependency keys
+- *(ingest)* separate backend resolution error paragraph
+- *(ingest)* prepare fallible decoder and backend APIs
+- *(ingest)* add fallible lane package resolution
+- *(ingest)* type lane decisions and gate shared reasons
+- *(ingest)* [**breaking**] classify decoder dependencies per lane
+
 ### Added
 
 - Fallible declared-root, locked-edge, closure and version-free package-selector resolution (#1064, part 1).
