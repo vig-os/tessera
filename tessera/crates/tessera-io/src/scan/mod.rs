@@ -3,7 +3,9 @@
 //! Planning does not read payloads or indexes, verify integrity, or execute a scan.
 //! Budgets bound rows, not bytes: variable-width values have no fixed byte width.
 
+mod memory;
 mod plan;
+pub use memory::{MemoryMetrics, QueryMemory};
 
 use std::num::NonZeroUsize;
 
@@ -23,6 +25,11 @@ pub use plan::{ScanPlan, ScanUnit};
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ScanBudget {
+    /// Shared admission pool; the default executor is process-wide. Supervisors can supply live probes.
+    pub memory: QueryMemory,
+    /// Managed statement bytes; None selects native ADR-0071 defaults during planning.
+    /// This does not replace the row bound or cover third-party decoder allocations.
+    pub memory_bytes: Option<std::num::NonZeroU64>,
     /// Rows per window, a multiple of 65,536. Default 65,536.
     pub rows_per_window: NonZeroUsize,
     /// Undrained windows per partition. Default 2. Validated as nonzero now;
@@ -52,6 +59,8 @@ impl ScanBudget {
 impl Default for ScanBudget {
     fn default() -> Self {
         Self {
+            memory: QueryMemory::default(),
+            memory_bytes: None,
             rows_per_window: const { NonZeroUsize::new(65_536).unwrap() },
             windows_in_flight: const { NonZeroUsize::new(2).unwrap() },
             workers: NonZeroUsize::MIN,
@@ -97,4 +106,10 @@ impl Default for ScanOptions {
             batch_rows: const { NonZeroUsize::new(8192).unwrap() },
         }
     }
+}
+#[cfg(test)]
+pub(crate) fn test_options() -> ScanOptions {
+    let mut options = ScanOptions::default();
+    options.budget.memory = QueryMemory::with_probe(|| Ok((8 << 30, 6 << 30)));
+    options
 }

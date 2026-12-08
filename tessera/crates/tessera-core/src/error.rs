@@ -12,6 +12,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// Executor slots or aggregate managed bytes are exhausted; no waiting queue is created.
+    #[error("query memory capacity exceeded")]
+    QueryCapacityExceeded,
+    /// Native memory constraints could not be established; no host-only fallback is used.
+    #[error("memory limit unavailable: {0}")]
+    MemoryLimitUnavailable(String),
+    /// Available managed memory cannot support admission; fields are required and available bytes.
+    #[error("memory admission unavailable: required {0}, available {1} bytes")]
+    MemoryAdmissionUnavailable(u64, u64),
     /// Scan configuration violates the bounded-window contract (ADR-0062).
     #[error("invalid scan option {field}: {reason}")]
     ScanOptions {
@@ -672,6 +681,9 @@ impl Error {
         use FailureClass::*;
         match self {
             Self::BackendNotCompiled(_) => BackendUnavailable,
+            Self::MemoryLimitUnavailable(..)
+            | Self::MemoryAdmissionUnavailable(..)
+            | Self::QueryCapacityExceeded => RuleRefusal,
             Self::DecoderResolution { .. } | Self::ScanOptions { .. } => RuleRefusal,
             Self::RefMoved { .. } | Self::SnapshotBusy { .. } | Self::GcBusy { .. } => Conflict,
             Self::LineageKindMismatch { .. }
