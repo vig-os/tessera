@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-11T01:02:39Z
-updated: 2026-11-13T12:11:06Z
+updated: 2026-12-08T22:17:24Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/799
-comments: 1
+comments: 2
 labels: priority:high, epic
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: 808, 809, 810, 811, 812, 813, 814, 815, 816, 817, 818, 830, 831, 832, 833, 834, 835, 836, 806
-synced: 2026-11-14T08:34:36.345Z
+synced: 2026-12-09T14:14:22.616Z
 ---
 
 # [Issue 799]: [epic: C++ producers write tessera products through our writer (C ABI / Arrow C Data Interface bridge)](https://github.com/vig-os/tessera/issues/799)
@@ -43,4 +43,17 @@ Design before code: ADR (Proposed → Accepted by the owner) before the implemen
 _Posted on November 13, 2026 at 12:11 PM_
 
 ADR-0065 accepted 2026-11-13; implementation per §15 started. Acceptance recorded in https://github.com/vig-os/tessera/pull/843 (owner rulings: H4 NaN canonicalisation at the bridge; mandatory finite stall deadline, no opt-out).
+
+---
+
+# [Comment #2]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 10:17 PM_
+
+Consumer facts from MorePET/sicr (SiC detector sims, MorePET/sicr#19), a second C++ producer next to gPET-sim:
+
+- **Geant4 step (`sicr-g4dep`)** writes per-step energy deposits: `event u4, pdg i4, t_ns f8, e_MeV f8, x/y/z_mm f8, track u4, parent u4`. About 10⁶–10⁸ rows per run, streamed and ordered by event. It also writes a per-event summary table (`k, event, pdg0, e0, edep, primary_interacted`).
+- **Allpix² step (`ap-pulses`)** writes the induced-current pulse per event as an array `[events, bins] f4`, with a `bins` axis of 1000 at 5 ps, plus an event table.
+- Today both write CSV or raw arrays, and a Python step seals them right after (`Builder.add_table` / `add_array`). We would switch to the C ABI table lanes (#813) and arrays as soon as the alpha ships.
+- Darwin matters for us (the dev loop runs on Apple Silicon), so the C ABI should build on aarch64-darwin as well as x86_64-linux.
 

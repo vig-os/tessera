@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-08T03:03:43Z
-updated: 2026-11-18T14:57:16Z
+updated: 2026-12-08T14:58:37Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/772
-comments: 1
+comments: 3
 labels: none
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-19T09:52:23.706Z
+synced: 2026-12-09T14:14:23.120Z
 ---
 
 # [Issue 772]: [ci: run every eligible CI lane on the [batch-host] ARC runners](https://github.com/vig-os/tessera/issues/772)
@@ -74,4 +74,34 @@ Step 3 waits on the step-1 blocker, because every Nix lane moved now would land 
 
 **Next once exo-fleet#1102 is fixed:** re-run the ci.yml lanes on #774, record realisation time and peak memory per lane, set `DEVKIT_CI_LANE_SIZES` from the numbers, then step 3.
 
+
+---
+
+# [Comment #2]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 01:19 PM_
+
+## Handoff: #772 round r1 (ksb NixOS migration, 2026-12-08)
+
+**Status:** BLOCKED on exo-pet/exo-fleet#1102. The ksb pull-through cache proxy at `10.0.2.2:8093` refused every pod connection, so each ci.yml lane pulled its dev shell cold from cache.nixos.org and hit the job timeout. The full diagnosis is in the comment above.
+
+**Branch:** `ci/772-ksb-runner-lanes`, local only, no commits of its own (its head is #774's `2ff9f7f`). Nothing has been pushed and nothing is lost.
+
+**Next for a fresh agent:**
+1. Rebase onto dev (or onto #774 if it is still open).
+2. Check that the rebuilt ksb serves the proxy: `curl http://10.0.2.2:8093/nix-cache-info`.
+3. Re-run the ci.yml lanes on ksb and record the realisation time and peak memory per lane.
+4. Set `DEVKIT_CI_LANE_SIZES` in `.vig-os` from those numbers.
+5. Then step 3 of #772, the remaining lanes. The preliminary notes are in the comment above.
+
+The NixOS rebuild may change the pod store and substituter setup, so re-verify the diagnosis before you build on it.
+
+
+---
+
+# [Comment #3]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 02:58 PM_
+
+Handoff (2026-12-08, before the ksb NixOS rebuild): the local branch `ci/772-ksb-runner-lanes` (3 commits: adopt devkit 1.19.0, re-apply the bot-PR branch-name exemption, run the local branch guard through validate-branch-name) was never pushed. It is now on origin at 2ff9f7fc, and a backup bundle is at `/mnt/HDD/larsgerchow/handoff-2026-12-08/772-ci-ksb-runner-lanes.bundle`. No PR is open yet; #774 covers #771.
 

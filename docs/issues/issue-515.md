@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-08T01:15:47Z
+updated: 2026-12-09T07:24:53Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-08T12:50:20.446Z
+synced: 2026-12-09T14:14:23.649Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -52,15 +52,15 @@ The following updates are awaiting their schedule. To get an update now, click o
  - [ ] <!-- unschedule-branch=renovate/sha2-0.x -->fix(deps): update rust crate sha2 to 0.11
  - [ ] <!-- unschedule-branch=renovate/ssh-key-0.x -->fix(deps): update rust crate ssh-key to 0.7
  - [ ] <!-- unschedule-branch=renovate/toml-0.x -->fix(deps): update rust crate toml to 0.9
- - [ ] <!-- unschedule-branch=renovate/vortex-array-0.x -->fix(deps): update rust crate vortex-array to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-btrblocks-0.x -->fix(deps): update rust crate vortex-btrblocks to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-buffer-0.x -->fix(deps): update rust crate vortex-buffer to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-edition-0.x -->fix(deps): update rust crate vortex-edition to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-file-0.x -->fix(deps): update rust crate vortex-file to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-io-0.x -->fix(deps): update rust crate vortex-io to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.96
- - [ ] <!-- unschedule-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.96
+ - [ ] <!-- unschedule-branch=renovate/vortex-array-0.x -->fix(deps): update rust crate vortex-array to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-btrblocks-0.x -->fix(deps): update rust crate vortex-btrblocks to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-buffer-0.x -->fix(deps): update rust crate vortex-buffer to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-edition-0.x -->fix(deps): update rust crate vortex-edition to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-file-0.x -->fix(deps): update rust crate vortex-file to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-io-0.x -->fix(deps): update rust crate vortex-io to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.97
+ - [ ] <!-- unschedule-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.97
  - [ ] <!-- unschedule-branch=renovate/pyarrow-26.x -->build(pip): update dependency pyarrow to v26
  - [ ] <!-- unschedule-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unschedule-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
@@ -79,10 +79,10 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/dtolnay-rust-toolchain-digest -->[chore(deps): update dtolnay/rust-toolchain digest to 3900882](../pull/558)
  - [ ] <!-- rebase-branch=renovate/flate2-1.x-lockfile -->[chore(deps): update rust crate flate2 to v1.1.11](../pull/560)
  - [ ] <!-- rebase-branch=renovate/rust-futures-monorepo -->[chore(deps): update rust crate futures to v0.3.34](../pull/561)
- - [ ] <!-- rebase-branch=renovate/hdf5-metno-sys-0.x-lockfile -->[chore(deps): update rust crate hdf5-metno-sys to v0.12.7](../pull/640)
+ - [ ] <!-- rebase-branch=renovate/hdf5-metno-sys-0.x-lockfile -->[chore(deps): update rust crate hdf5-metno-sys to v0.12.8](../pull/640)
  - [ ] <!-- rebase-branch=renovate/libc-0.x-lockfile -->[chore(deps): update rust crate libc to v0.2.191](../pull/641)
  - [ ] <!-- rebase-branch=renovate/object_store-0.x-lockfile -->[chore(deps): update rust crate object_store to v0.14.2](../pull/643)
- - [ ] <!-- rebase-branch=renovate/serde-monorepo -->[chore(deps): update rust crate serde to v1.0.229](../pull/644)
+ - [ ] <!-- rebase-branch=renovate/serde-monorepo -->[chore(deps): update rust crate serde to v1.0.230](../pull/644)
  - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.21](../pull/646)
  - [ ] <!-- rebase-branch=renovate/time-0.x-lockfile -->[chore(deps): update rust crate time to v0.3.55](../pull/649)
  - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox to rebase all open PRs at once**
@@ -101,13 +101,13 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `zip 9` → [Updates: `lock file @ 9.9.0`]
  - `minicbor 2.3.1`
  - `cbor4ii 1.2.5`
- - `serde 1`
+ - `serde 1` → [Updates: `lock file @ 1.0.230`]
 
 </details>
 
 <details><summary>tessera/Cargo.toml (42)</summary>
 
- - `serde 1` → [Updates: `lock file @ 1.0.229`]
+ - `serde 1` → [Updates: `lock file @ 1.0.230`]
  - `serde_json 1`
  - `serde_jcs 0.2` → [Updates: `0.4`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
@@ -123,22 +123,22 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `zarrs 0.23` → [Updates: `lock file @ 0.23.14`]
  - `bytes 1` → [Updates: `lock file @ 1.12.2`]
  - `half 2`
- - `vortex-file 0.93` → [Updates: `0.96`]
- - `vortex-array 0.93` → [Updates: `0.96`]
- - `vortex-btrblocks 0.93` → [Updates: `0.96`]
- - `vortex-buffer 0.93` → [Updates: `0.96`]
- - `vortex-edition 0.93` → [Updates: `0.96`]
- - `vortex-io 0.93` → [Updates: `0.96`]
- - `vortex-layout 0.93` → [Updates: `0.96`]
- - `vortex-scan 0.93` → [Updates: `0.96`]
- - `vortex-session 0.93` → [Updates: `0.96`]
+ - `vortex-file 0.93` → [Updates: `0.97`]
+ - `vortex-array 0.93` → [Updates: `0.97`]
+ - `vortex-btrblocks 0.93` → [Updates: `0.97`]
+ - `vortex-buffer 0.93` → [Updates: `0.97`]
+ - `vortex-edition 0.93` → [Updates: `0.97`]
+ - `vortex-io 0.93` → [Updates: `0.97`]
+ - `vortex-layout 0.93` → [Updates: `0.97`]
+ - `vortex-scan 0.93` → [Updates: `0.97`]
+ - `vortex-session 0.93` → [Updates: `0.97`]
  - `futures 0.3` → [Updates: `lock file @ 0.3.34`]
  - `clap 4` → [Updates: `lock file @ 4.6.10`]
  - `png 0.17` → [Updates: `0.18`]
  - `dicom 0.10` → [Updates: `lock file @ 0.10.1`]
  - `dicom-transfer-syntax-registry 0.10` → [Updates: `lock file @ 0.10.1`]
  - `hdf5-metno 0.12` → [Updates: `0.15`]
- - `hdf5-metno-sys 0.12` → [Updates: `lock file @ 0.12.7`]
+ - `hdf5-metno-sys 0.12` → [Updates: `lock file @ 0.12.8`]
  - `arrow-array =58.4.2` → [Updates: `=60.2.0`]
  - `arrow-buffer =58.4.2` → [Updates: `=60.2.0`]
  - `arrow-schema =58.4.2` → [Updates: `=60.2.0`]
@@ -284,7 +284,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
  - `pyarrow ==24.0.0` → [Updates: `==26.0.1`]
- - `uproot ==5.7.4` → [Updates: `==5.7.8`]
+ - `uproot ==5.7.4` → [Updates: `==5.7.9`]
 
 </details>
 

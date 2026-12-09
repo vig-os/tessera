@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-11T03:36:30Z
-updated: 2026-11-22T20:45:42Z
+updated: 2026-12-08T13:23:16Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/828
-comments: 8
+comments: 9
 labels: feature, priority:high, area:core
 assignees: none
 milestone: none
 projects: none
 parent: 897
 children: none
-synced: 2026-11-23T10:16:31.014Z
+synced: 2026-12-09T14:14:21.634Z
 ---
 
 # [Issue 828]: [perf(format): per-column codec profiles — measured sweep: plain Pco per column is 19 % smaller than .tsra on GE list-mode; a fixed fast profile beats .tsra on size and per-core speed](https://github.com/vig-os/tessera/issues/828)
@@ -490,4 +490,28 @@ Consequences:
 2. `docs/spikes/915-tessera-table-v2.md` gets a dated amendment with these numbers. It re-decides whether v2 is worth having as an **opt-in archival profile**, where size matters and decode and take don't, and how that would land additively (profile naming, reader behaviour on an unknown profile, no format break).
 3. PR A of the approved split (tooling, `inspect --encodings`, the fixture), which changes no product bytes by default, can still land once #804 merges.
 4. The v2 profile commit stays parked on its branch and is not merged.
+
+---
+
+# [Comment #9]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 01:23 PM_
+
+**Handoff (2026-12-08, seat migration): #828 state for a fresh agent**
+
+Done:
+- The tessera-table-v2 implementation is parked, unmerged: draft PR #949, branch `feature/828-tessera-table-v2-codec-profile` @ `44c400d0`.
+  Commits: the feature, then `cf616994` (round-2 report and the ksb job under `tessera/bench/ksb/828-m4b/`), then the golden regeneration (kept last).
+- The owner decision (v1 stays the default; #828 left the #917 format break) is recorded in PR #958, merged at `cc6158e1`.
+  That PR added the design note's §10 amendment, `docs/spikes/828-m4b-a3.md` (A3/A4/A5 misses, M4b sweep, profile in §6) and ADR-0066 step 7 = deferred.
+- The pymarkdown hook gap is #959.
+
+Open:
+1. The owner's answer to the note's §10.3 (opt-in archival profile; option D, folding it into #796, is marked recommended).
+2. PR A of the approved split, waiting for #804 (PR #951): `table::column_encodings` + `inspect --encodings` + unknown-profile note, `examples/table_profile.rs` (+ `bench/ksb/828-m4b/harness-cpu-perf.patch`), `benches/table_read.rs`, `tests/table_v1_frozen.rs` + the frozen fixtures, the `table_v2_dtypes` fixture (a new golden under v1). All of it is on the #949 branch; take it from there on a fresh branch from dev. Nothing has been started.
+
+Artefacts: the raw measurement records (ksb `tessera-828-m4b-r2-2` summary/results, seat instruction counts, round-1 JSONL and perf) are under `/mnt/HDD/larsgerchow/t828/` (backed up with /mnt/HDD).
+The private #822 fixture is at `~/Data/HDD/scratch/tessera-bench-emim/ship/` (owner-approved, not in git).
+`/mnt/HDD/larsgerchow/compute/hdd/batch/tessera-828-m4b-r2-1/out/fixture` is a stray copy of that fixture from a failed job; it should be deleted.
+
 

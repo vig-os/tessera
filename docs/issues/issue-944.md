@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-21T02:13:13Z
-updated: 2026-12-07T23:02:39Z
+updated: 2026-12-08T15:16:15Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/944
-comments: 4
+comments: 7
 labels: feature, area:io, adr
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: 1098, 1099, 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1124, 1125, 1126, 1127, 1128, 1129, 1130, 1131, 1132, 1133, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1148, 1149
-synced: 2026-12-08T12:50:12.082Z
+synced: 2026-12-09T14:14:20.989Z
 ---
 
 # [Issue 944]: [feat(io): one provider for a keyed collection — statement snapshot, the visibility rule for deltas, declared semantics for combined graph, vector and relational queries (extends ADR-0062)](https://github.com/vig-os/tessera/issues/944)
@@ -225,4 +225,52 @@ Options:
 - **(B) Pull S4–S7 into the MVP.** Encrypted spill runs and their cleanup become mainline before P5.
 
 Architect recommendation: **A**. It keeps the cut and keeps the path open, which is the cut's own rule. The cost is a small amendment to the ADR-0070/0072 plans. I'll ask when P5 is next.
+
+---
+
+# [Comment #5]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 02:59 PM_
+
+## tessera architect — HANDOFF 2026-12-08 (before ksb NixOS rebuild)
+Durable copies: GitHub vig-os/tessera#944 (handoff comment) and /mnt/HDD/larsgerchow/handoff-2026-12-08/ (HANDOFF.md,
+architect-state-tessera.tgz = ~/.local/state/architect/tessera: GOAL.v8, briefs, _traps.md, receipts, history; 828 WIP; 772 bundle; bench dirs).
+### All agent panes for vig-os/tessera are CLOSED; every delegate reaped. All work pushed (or saved to /mnt/HDD where hooks forbade a commit).
+### Owner decisions 2026-12-07/08 (recorded on GitHub)
+- MVP cut (#944): label post-mvp on deferred issues; formats/digests now; typed refusals instead of spill.
+- ADR-0072 ACCEPTED (#1163): O1/O2/O3 = A, budget option B (1.62x), plaintext metadata list confirmed.
+- ADR-0072 S = value contract {name,dtype,nullable,unit,scale,referencing}, nulls explicit (#1199 comment) → amend ADR in the J1 commit.
+- #1164 decoder-identity event ruled (option B), merged in #1193.
+### Open PRs (resume here)
+- #1163 ADR-0072 accepted, head 752690e9 — approved; nix flake check FAILED (likely ksb pause) → rerun, merge.
+- #1195 #1151 dist-manifest fix, head db332246 — approved; macOS build failed / aarch64 dist cancelled (runner capacity) → rerun, merge,
+  THEN cut alpha.10 (docs/RELEASING.md; release-plz PR exists).
+- #1160 ADR-0070 P1 (2be1d0d6 approved) — P2a/J1 next; rebased P1 at wip/1117-p2a-rebased f578e773 (verify range-diff = P1 only).
+  Owner ruling still needed before P5: P5/J5 depend on ADR-0071 S1–S7 vs MVP (#944 comment; recommend amend to S1–S3).
+- #1213 ADR-0071 S1a (draft, head 92016fde) — S1a receipt not yet reviewed → fresh review; then S1b (macOS probes), S2, S3.
+- #949 (828) WIP saved on HDD (see PR comment); #774/#786/#772 branch pushed (older owner-era work).
+### Merged 2026-12-07/08: #1094 #1154 #1155 #1158 #1162 #645 #1157 #1188 #1193 #1197 (+ earlier).
+### Next dispatchable (mainline): #666 steps 2 (#1166), 9 (#1173 w/ nits), 18 (#1182); ADR-0072 J1 (#1199) with P2a; ADR-0068 0c (#1065);
+   ADR-0069 step 4 (#1101).
+### Owner-pending: #1150 promote alpha.9 → main: approved by owner but main ruleset blocks (likely extra-approval-for-unattributed-changes);
+   owner to read merge box. Filed: #1196 #1198 (nix 2h timeouts) flock#3273 claude-config#210.
+### Process: briefs = $S/briefs/<task>.head.md + _common-tail.md + _traps.md; helpers wait_round.sh / merge_when_green(.long).sh are in the
+   session scratchpad (lost) — recreate: merge requires non-empty checks AND "nix flake check (x86_64-linux)" SUCCESS by name.
+
+
+---
+
+# [Comment #6]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 03:02 PM_
+
+Handoff addendum: #1213 (ADR-0071 S1a) was reviewed after the evacuation. The verdict is **blockers**: admission was put inside `plan_scan`/`ScanBudget` against the ruling, and the query entry point isn't wired. The full review is on the PR. Next agent: run fix round 1 from that comment.
+
+---
+
+# [Comment #7]() by [gerchowl]()
+
+_Posted on December 8, 2026 at 03:16 PM_
+
+Owner decision (2026-12-08): **all tessera agent dispatching is paused until the ksb NixOS rebuild is done.** The resume order is in the handoff above.
 
