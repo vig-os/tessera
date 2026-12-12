@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-11T12:33:09Z
+updated: 2026-12-11T23:42:38Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-11T17:36:55.630Z
+synced: 2026-12-12T16:29:12.156Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -38,7 +38,7 @@ The following updates are awaiting their schedule. To get an update now, click o
  - [ ] <!-- unschedule-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
  - [ ] <!-- unschedule-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
  - [ ] <!-- unschedule-branch=renovate/rayon-1.x-lockfile -->chore(deps): update rust crate rayon to v1.12.0
- - [ ] <!-- unschedule-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.54.1
+ - [ ] <!-- unschedule-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.54.2
  - [ ] <!-- unschedule-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.9.0
  - [ ] <!-- unschedule-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.29.0
  - [ ] <!-- unschedule-branch=renovate/age-0.x -->fix(deps): update rust crate age to 0.13
@@ -61,6 +61,7 @@ The following updates are awaiting their schedule. To get an update now, click o
  - [ ] <!-- unschedule-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.97
  - [ ] <!-- unschedule-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.97
  - [ ] <!-- unschedule-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.97
+ - [ ] <!-- unschedule-branch=renovate/pyarrow-26.x -->build(pip): update dependency pyarrow to v26
  - [ ] <!-- unschedule-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unschedule-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
  - [ ] <!-- unschedule-branch=renovate/ubuntu-26.x -->ci(actions): update dependency ubuntu to v26
@@ -70,17 +71,6 @@ The following updates are awaiting their schedule. To get an update now, click o
  - [ ] <!-- unschedule-branch=renovate/toml-1.x -->fix(deps): update rust crate toml to v1
  - [ ] <!-- unschedule-branch=renovate/lock-file-maintenance -->build(pip): lock file maintenance
  - [ ] <!-- create-all-awaiting-schedule-prs -->🔐 **Create all awaiting schedule PRs at once** 🔐
-
-
----
-
-> [!WARNING]
-> Renovate failed to look up the following dependencies: `Failed to look up pypi package pyarrow: no-result`.
-> 
-> Files affected: `tessera/bench/ecosystems/pyproject.toml`
-
----
-
 
 ## Open
 
@@ -169,12 +159,12 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `tempfile 3`
  - `ndarray 0.17`
  - `datafusion 55` → [Updates: `56`]
- - `tokio 1` → [Updates: `lock file @ 1.54.1`]
+ - `tokio 1` → [Updates: `lock file @ 1.54.2`]
  - `arrow 59` → [Updates: `lock file @ 59.3.3`, `60`]
  - `tempfile 3`
  - `trycmd 0.15` → [Updates: `1.0`]
  - `object_store 0.14` → [Updates: `lock file @ 0.14.2`]
- - `tokio 1` → [Updates: `lock file @ 1.54.1`]
+ - `tokio 1` → [Updates: `lock file @ 1.54.2`]
  - `libc 0.2` → [Updates: `lock file @ 0.2.191`]
 
 </details>
@@ -190,7 +180,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `rayon 1` → [Updates: `lock file @ 1.12.0`]
  - `object_store 0.14` → [Updates: `lock file @ 0.14.2`]
- - `tokio 1` → [Updates: `lock file @ 1.54.1`]
+ - `tokio 1` → [Updates: `lock file @ 1.54.2`]
  - `reqwest 0.12` → [Updates: `0.13`]
  - `tempfile 3`
  - `criterion 0.5` → [Updates: `0.8`]
@@ -293,7 +283,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `numcodecs ==0.16.5` → [Updates: `==0.17.1`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
- - `pyarrow ==24.0.0`
+ - `pyarrow ==24.0.0` → [Updates: `==26.0.1`]
  - `uproot ==5.7.4` → [Updates: `==5.7.9`]
 
 </details>
