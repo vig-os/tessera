@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-14T02:06:11Z
+updated: 2026-12-15T01:36:20Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-14T16:50:47.961Z
+synced: 2026-12-15T21:11:22.097Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -32,6 +32,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/dicom-0.x-lockfile -->chore(deps): update rust crate dicom to v0.10.1
  - [ ] <!-- unlimit-branch=renovate/dicom-transfer-syntax-registry-0.x-lockfile -->chore(deps): update rust crate dicom-transfer-syntax-registry to v0.10.1
  - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.14
+ - [ ] <!-- unlimit-branch=renovate/tokio-tracing-monorepo -->chore(deps): update tokio-tracing monorepo (`tracing`, `tracing-subscriber`)
  - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.130
  - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numcodecs`, `numpy`, `uproot`, `zarr`)
  - [ ] <!-- unlimit-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
@@ -112,8 +113,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `serde_jcs 0.2` → [Updates: `0.4`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
  - `thiserror 2` → [Updates: `lock file @ 2.0.21`]
- - `tracing 0.1`
- - `tracing-subscriber 0.3`
+ - `tracing 0.1` → [Updates: `lock file @ 0.1.45`]
+ - `tracing-subscriber 0.3` → [Updates: `lock file @ 0.3.24`]
  - `ed25519-dalek 2` → [Updates: `3`]
  - `sha2 0.10` → [Updates: `0.11`]
  - `age 0.11` → [Updates: `0.13`]
