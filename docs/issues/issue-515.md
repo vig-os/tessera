@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-15T01:36:20Z
+updated: 2026-12-17T05:30:12Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-15T21:11:22.097Z
+synced: 2026-12-17T08:02:12.488Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -31,7 +31,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/clap-4.x-lockfile -->chore(deps): update rust crate clap to v4.6.10
  - [ ] <!-- unlimit-branch=renovate/dicom-0.x-lockfile -->chore(deps): update rust crate dicom to v0.10.1
  - [ ] <!-- unlimit-branch=renovate/dicom-transfer-syntax-registry-0.x-lockfile -->chore(deps): update rust crate dicom-transfer-syntax-registry to v0.10.1
- - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.14
+ - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.15
  - [ ] <!-- unlimit-branch=renovate/tokio-tracing-monorepo -->chore(deps): update tokio-tracing monorepo (`tracing`, `tracing-subscriber`)
  - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.130
  - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numcodecs`, `numpy`, `uproot`, `zarr`)
@@ -121,7 +121,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `time 0.3` → [Updates: `lock file @ 0.3.55`]
  - `proptest 1` → [Updates: `lock file @ 1.12.0`]
  - `zip 9.0.5` → [Updates: `lock file @ 9.9.0`]
- - `zarrs 0.23` → [Updates: `lock file @ 0.23.14`]
+ - `zarrs 0.23` → [Updates: `lock file @ 0.23.15`]
  - `bytes 1` → [Updates: `lock file @ 1.12.2`]
  - `half 2`
  - `vortex-file 0.93` → [Updates: `0.97`]
