@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-17T05:30:12Z
+updated: 2026-12-18T05:04:34Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-17T08:02:12.488Z
+synced: 2026-12-18T07:44:40.099Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -39,7 +39,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/rayon-1.x-lockfile -->chore(deps): update rust crate rayon to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.54.2
- - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.9.0
+ - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.10.0
  - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.30.0
  - [ ] <!-- unlimit-branch=renovate/age-0.x -->fix(deps): update rust crate age to 0.13
  - [ ] <!-- unlimit-branch=renovate/getrandom-0.x -->fix(deps): update rust crate getrandom to 0.4
@@ -68,6 +68,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/major-arrow-rs-monorepo -->fix(deps): update arrow-rs monorepo to v60 (`arrow`, `arrow-array`, `arrow-buffer`, `arrow-ipc`, `arrow-schema`, `parquet`)
  - [ ] <!-- unlimit-branch=renovate/major-datafusion-monorepo -->fix(deps): update rust crate datafusion to v56
  - [ ] <!-- unlimit-branch=renovate/ed25519-dalek-3.x -->fix(deps): update rust crate ed25519-dalek to v3
+ - [ ] <!-- unlimit-branch=renovate/serde_jcs-1.x -->fix(deps): update rust crate serde_jcs to v1
  - [ ] <!-- unlimit-branch=renovate/toml-1.x -->fix(deps): update rust crate toml to v1
  - [ ] <!-- unlimit-branch=renovate/lock-file-maintenance -->build(pip): lock file maintenance
  - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐
@@ -97,9 +98,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `tessera-core ea2e47aeafe4a509ef3206e0e6f6d90882031945` → [Updates: ``]
  - `serde_json 1`
- - `serde_jcs 0.2.0` → [Updates: `0.4.0`]
+ - `serde_jcs 0.2.0` → [Updates: `0.4.0`, `1.0.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
- - `zip 9` → [Updates: `lock file @ 9.9.0`]
+ - `zip 9` → [Updates: `lock file @ 9.10.0`]
  - `minicbor 2.3.1`
  - `cbor4ii 1.2.5`
  - `serde 1` → [Updates: `lock file @ 1.0.230`]
@@ -110,7 +111,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `serde 1` → [Updates: `lock file @ 1.0.230`]
  - `serde_json 1`
- - `serde_jcs 0.2` → [Updates: `0.4`]
+ - `serde_jcs 0.2` → [Updates: `0.4`, `1.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
  - `thiserror 2` → [Updates: `lock file @ 2.0.21`]
  - `tracing 0.1` → [Updates: `lock file @ 0.1.45`]
@@ -120,7 +121,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `age 0.11` → [Updates: `0.13`]
  - `time 0.3` → [Updates: `lock file @ 0.3.55`]
  - `proptest 1` → [Updates: `lock file @ 1.12.0`]
- - `zip 9.0.5` → [Updates: `lock file @ 9.9.0`]
+ - `zip 9.0.5` → [Updates: `lock file @ 9.10.0`]
  - `zarrs 0.23` → [Updates: `lock file @ 0.23.15`]
  - `bytes 1` → [Updates: `lock file @ 1.12.2`]
  - `half 2`
