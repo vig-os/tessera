@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-19T01:23:46Z
+updated: 2026-12-20T03:08:04Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-19T07:27:01.357Z
+synced: 2026-12-20T07:35:13.445Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -82,7 +82,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/flate2-1.x-lockfile -->[chore(deps): update rust crate flate2 to v1.1.11](../pull/560)
  - [ ] <!-- rebase-branch=renovate/rust-futures-monorepo -->[chore(deps): update rust crate futures to v0.3.34](../pull/561)
  - [ ] <!-- rebase-branch=renovate/hdf5-metno-sys-0.x-lockfile -->[chore(deps): update rust crate hdf5-metno-sys to v0.12.8](../pull/640)
- - [ ] <!-- rebase-branch=renovate/libc-0.x-lockfile -->[chore(deps): update rust crate libc to v0.2.191](../pull/641)
+ - [ ] <!-- rebase-branch=renovate/libc-0.x-lockfile -->[chore(deps): update rust crate libc to v0.2.192](../pull/641)
  - [ ] <!-- rebase-branch=renovate/object_store-0.x-lockfile -->[chore(deps): update rust crate object_store to v0.14.3](../pull/643)
  - [ ] <!-- rebase-branch=renovate/serde-monorepo -->[chore(deps): update rust crate serde to v1.0.230](../pull/644)
  - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.21](../pull/646)
@@ -167,7 +167,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `trycmd 0.15` → [Updates: `1.0`]
  - `object_store 0.14` → [Updates: `lock file @ 0.14.3`]
  - `tokio 1` → [Updates: `lock file @ 1.54.2`]
- - `libc 0.2` → [Updates: `lock file @ 0.2.191`]
+ - `libc 0.2` → [Updates: `lock file @ 0.2.192`]
 
 </details>
 
@@ -186,7 +186,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `reqwest 0.12` → [Updates: `0.13`]
  - `tempfile 3`
  - `criterion 0.5` → [Updates: `0.8`]
- - `libc 0.2` → [Updates: `lock file @ 0.2.191`]
+ - `libc 0.2` → [Updates: `lock file @ 0.2.192`]
 
 </details>
 
