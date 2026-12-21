@@ -7,7 +7,7 @@ dependencies = [
     "numpy==2.5.0",
     "h5py==3.16.0",
     "zarr==3.2.1",
-    "numcodecs==0.16.5",
+    "numcodecs==0.16.6",
     "nibabel==5.4.2",
     "pydicom==3.0.2",
     "pyarrow==24.0.0",
