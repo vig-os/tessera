@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-20T03:08:04Z
+updated: 2026-12-21T02:41:39Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-20T07:35:13.445Z
+synced: 2026-12-21T08:23:30.255Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -38,9 +38,9 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
  - [ ] <!-- unlimit-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/rayon-1.x-lockfile -->chore(deps): update rust crate rayon to v1.12.0
- - [ ] <!-- unlimit-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.54.2
+ - [ ] <!-- unlimit-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.55.0
  - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.10.0
- - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.30.0
+ - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.31.0
  - [ ] <!-- unlimit-branch=renovate/age-0.x -->fix(deps): update rust crate age to 0.13
  - [ ] <!-- unlimit-branch=renovate/getrandom-0.x -->fix(deps): update rust crate getrandom to 0.4
  - [ ] <!-- unlimit-branch=renovate/hdf5-metno-0.x -->fix(deps): update rust crate hdf5-metno to 0.15
@@ -161,12 +161,12 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `tempfile 3`
  - `ndarray 0.17`
  - `datafusion 55` → [Updates: `56`]
- - `tokio 1` → [Updates: `lock file @ 1.54.2`]
+ - `tokio 1` → [Updates: `lock file @ 1.55.0`]
  - `arrow 59` → [Updates: `lock file @ 59.3.3`, `60`]
  - `tempfile 3`
  - `trycmd 0.15` → [Updates: `1.0`]
  - `object_store 0.14` → [Updates: `lock file @ 0.14.3`]
- - `tokio 1` → [Updates: `lock file @ 1.54.2`]
+ - `tokio 1` → [Updates: `lock file @ 1.55.0`]
  - `libc 0.2` → [Updates: `lock file @ 0.2.192`]
 
 </details>
@@ -182,7 +182,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `rayon 1` → [Updates: `lock file @ 1.12.0`]
  - `object_store 0.14` → [Updates: `lock file @ 0.14.3`]
- - `tokio 1` → [Updates: `lock file @ 1.54.2`]
+ - `tokio 1` → [Updates: `lock file @ 1.55.0`]
  - `reqwest 0.12` → [Updates: `0.13`]
  - `tempfile 3`
  - `criterion 0.5` → [Updates: `0.8`]
@@ -266,8 +266,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `dtolnay/rust-toolchain stable@89b12181fb390509a0842a86cc55eeb8eb928c1d` → [Updates: `stable`]
  - `actions/create-github-app-token v1.12.0@d72941d797fd3113feb6b93fd0dec494b13a2547` → [Updates: `v3.5.0`]
- - `cargo-bins/cargo-binstall v1.23.0@b874e25ea559687bec77e281e9b271aa1367b624` → [Updates: `v1.30.0`]
- - `cargo-bins/cargo-binstall 1.23.0` → [Updates: `1.30.0`]
+ - `cargo-bins/cargo-binstall v1.23.0@b874e25ea559687bec77e281e9b271aa1367b624` → [Updates: `v1.31.0`]
+ - `cargo-bins/cargo-binstall 1.23.0` → [Updates: `1.31.0`]
 
 </details>
 
