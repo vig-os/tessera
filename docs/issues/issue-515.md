@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-21T02:41:39Z
+updated: 2026-12-22T05:02:48Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,12 +13,18 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-21T08:23:30.255Z
+synced: 2026-12-22T08:27:47.800Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
 
 This issue lists Renovate updates and detected dependencies. Read the [Dependency Dashboard](https://docs.renovatebot.com/key-concepts/dashboard/) docs to learn more.<br>[View this repository on the Mend.io Web Portal](https://developer.mend.io/github/vig-os/tessera).
+
+## Repository Problems
+
+These problems occurred while renovating this repository. [View logs](https://developer.mend.io//github/vig-os/tessera).
+
+ - ⚠️ WARN: Package lookup failures
 
 ## Rate-Limited
 
@@ -34,7 +40,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.15
  - [ ] <!-- unlimit-branch=renovate/tokio-tracing-monorepo -->chore(deps): update tokio-tracing monorepo (`tracing`, `tracing-subscriber`)
  - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.130
- - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numcodecs`, `numpy`, `uproot`, `zarr`)
+ - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `uproot`, `zarr`)
  - [ ] <!-- unlimit-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
  - [ ] <!-- unlimit-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/rayon-1.x-lockfile -->chore(deps): update rust crate rayon to v1.12.0
@@ -61,7 +67,6 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.97
  - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.97
  - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.97
- - [ ] <!-- unlimit-branch=renovate/pyarrow-26.x -->build(pip): update dependency pyarrow to v26
  - [ ] <!-- unlimit-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unlimit-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
  - [ ] <!-- unlimit-branch=renovate/ubuntu-26.x -->ci(actions): update dependency ubuntu to v26
@@ -73,10 +78,22 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/lock-file-maintenance -->build(pip): lock file maintenance
  - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐
 
+
+---
+
+> [!WARNING]
+> Renovate failed to look up the following dependencies: `Failed to look up pypi package numpy: no-result`, `Failed to look up pypi package pyarrow: no-result`.
+> 
+> Files affected: `tessera/bench/ecosystems/pyproject.toml`
+
+---
+
+
 ## Open
 
 The following updates have all been created. To force a retry/rebase of any, click on a checkbox below.
 
+ - [ ] <!-- rebase-branch=renovate/pypi-numcodecs-vulnerability -->[build(pip): update dependency numcodecs to v0.16.6 [security]](../pull/1219)
  - [ ] <!-- rebase-branch=renovate/actions-create-github-app-token-digest -->[chore(deps): update actions/create-github-app-token digest to acaece7](../pull/1218)
  - [ ] <!-- rebase-branch=renovate/dtolnay-rust-toolchain-digest -->[chore(deps): update dtolnay/rust-toolchain digest to e3de266](../pull/558)
  - [ ] <!-- rebase-branch=renovate/flate2-1.x-lockfile -->[chore(deps): update rust crate flate2 to v1.1.11](../pull/560)
@@ -279,13 +296,13 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>tessera/bench/ecosystems/pyproject.toml (8)</summary>
 
- - `numpy ==2.5.0` → [Updates: `==2.5.5`]
+ - `numpy ==2.5.0`
  - `h5py ==3.16.0`
  - `zarr ==3.2.1` → [Updates: `==3.4.2`]
- - `numcodecs ==0.16.5` → [Updates: `==0.17.1`]
+ - `numcodecs ==0.16.5` → [Updates: `==0.16.6`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
- - `pyarrow ==24.0.0` → [Updates: `==26.0.1`]
+ - `pyarrow ==24.0.0`
  - `uproot ==5.7.4` → [Updates: `==5.7.9`]
 
 </details>
