@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-22T05:02:48Z
+updated: 2026-12-23T07:01:30Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,18 +13,12 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-22T08:27:47.800Z
+synced: 2026-12-23T08:18:40.456Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
 
 This issue lists Renovate updates and detected dependencies. Read the [Dependency Dashboard](https://docs.renovatebot.com/key-concepts/dashboard/) docs to learn more.<br>[View this repository on the Mend.io Web Portal](https://developer.mend.io/github/vig-os/tessera).
-
-## Repository Problems
-
-These problems occurred while renovating this repository. [View logs](https://developer.mend.io//github/vig-os/tessera).
-
- - ⚠️ WARN: Package lookup failures
 
 ## Rate-Limited
 
@@ -40,12 +34,12 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.15
  - [ ] <!-- unlimit-branch=renovate/tokio-tracing-monorepo -->chore(deps): update tokio-tracing monorepo (`tracing`, `tracing-subscriber`)
  - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.130
- - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `uproot`, `zarr`)
+ - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numpy`, `uproot`, `zarr`)
  - [ ] <!-- unlimit-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
  - [ ] <!-- unlimit-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/rayon-1.x-lockfile -->chore(deps): update rust crate rayon to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/tokio-1.x-lockfile -->chore(deps): update rust crate tokio to v1.55.0
- - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.10.0
+ - [ ] <!-- unlimit-branch=renovate/zip-9.x-lockfile -->chore(deps): update rust crate zip to v9.10.1
  - [ ] <!-- unlimit-branch=renovate/github-actions-(minor-and-patch) -->ci(actions): update github-actions (minor and patch) to v1.31.0
  - [ ] <!-- unlimit-branch=renovate/age-0.x -->fix(deps): update rust crate age to 0.13
  - [ ] <!-- unlimit-branch=renovate/getrandom-0.x -->fix(deps): update rust crate getrandom to 0.4
@@ -58,15 +52,16 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/sha2-0.x -->fix(deps): update rust crate sha2 to 0.11
  - [ ] <!-- unlimit-branch=renovate/ssh-key-0.x -->fix(deps): update rust crate ssh-key to 0.7
  - [ ] <!-- unlimit-branch=renovate/toml-0.x -->fix(deps): update rust crate toml to 0.9
- - [ ] <!-- unlimit-branch=renovate/vortex-array-0.x -->fix(deps): update rust crate vortex-array to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-btrblocks-0.x -->fix(deps): update rust crate vortex-btrblocks to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-buffer-0.x -->fix(deps): update rust crate vortex-buffer to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-edition-0.x -->fix(deps): update rust crate vortex-edition to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-file-0.x -->fix(deps): update rust crate vortex-file to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-io-0.x -->fix(deps): update rust crate vortex-io to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.97
- - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.97
+ - [ ] <!-- unlimit-branch=renovate/vortex-array-0.x -->fix(deps): update rust crate vortex-array to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-btrblocks-0.x -->fix(deps): update rust crate vortex-btrblocks to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-buffer-0.x -->fix(deps): update rust crate vortex-buffer to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-edition-0.x -->fix(deps): update rust crate vortex-edition to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-file-0.x -->fix(deps): update rust crate vortex-file to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-io-0.x -->fix(deps): update rust crate vortex-io to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.99
+ - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.99
+ - [ ] <!-- unlimit-branch=renovate/pyarrow-27.x -->build(pip): update dependency pyarrow to v27
  - [ ] <!-- unlimit-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unlimit-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
  - [ ] <!-- unlimit-branch=renovate/ubuntu-26.x -->ci(actions): update dependency ubuntu to v26
@@ -77,17 +72,6 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/toml-1.x -->fix(deps): update rust crate toml to v1
  - [ ] <!-- unlimit-branch=renovate/lock-file-maintenance -->build(pip): lock file maintenance
  - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐
-
-
----
-
-> [!WARNING]
-> Renovate failed to look up the following dependencies: `Failed to look up pypi package numpy: no-result`, `Failed to look up pypi package pyarrow: no-result`.
-> 
-> Files affected: `tessera/bench/ecosystems/pyproject.toml`
-
----
-
 
 ## Open
 
@@ -102,7 +86,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/libc-0.x-lockfile -->[chore(deps): update rust crate libc to v0.2.192](../pull/641)
  - [ ] <!-- rebase-branch=renovate/object_store-0.x-lockfile -->[chore(deps): update rust crate object_store to v0.14.3](../pull/643)
  - [ ] <!-- rebase-branch=renovate/serde-monorepo -->[chore(deps): update rust crate serde to v1.0.230](../pull/644)
- - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.21](../pull/646)
+ - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.23](../pull/646)
  - [ ] <!-- rebase-branch=renovate/time-0.x-lockfile -->[chore(deps): update rust crate time to v0.3.55](../pull/649)
  - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox to rebase all open PRs at once**
 
@@ -117,7 +101,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `serde_json 1`
  - `serde_jcs 0.2.0` → [Updates: `0.4.0`, `1.0.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
- - `zip 9` → [Updates: `lock file @ 9.10.0`]
+ - `zip 9` → [Updates: `lock file @ 9.10.1`]
  - `minicbor 2.3.1`
  - `cbor4ii 1.2.5`
  - `serde 1` → [Updates: `lock file @ 1.0.230`]
@@ -130,7 +114,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `serde_json 1`
  - `serde_jcs 0.2` → [Updates: `0.4`, `1.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
- - `thiserror 2` → [Updates: `lock file @ 2.0.21`]
+ - `thiserror 2` → [Updates: `lock file @ 2.0.23`]
  - `tracing 0.1` → [Updates: `lock file @ 0.1.45`]
  - `tracing-subscriber 0.3` → [Updates: `lock file @ 0.3.24`]
  - `ed25519-dalek 2` → [Updates: `3`]
@@ -138,19 +122,19 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `age 0.11` → [Updates: `0.13`]
  - `time 0.3` → [Updates: `lock file @ 0.3.55`]
  - `proptest 1` → [Updates: `lock file @ 1.12.0`]
- - `zip 9.0.5` → [Updates: `lock file @ 9.10.0`]
+ - `zip 9.0.5` → [Updates: `lock file @ 9.10.1`]
  - `zarrs 0.23` → [Updates: `lock file @ 0.23.15`]
  - `bytes 1` → [Updates: `lock file @ 1.12.2`]
  - `half 2`
- - `vortex-file 0.93` → [Updates: `0.97`]
- - `vortex-array 0.93` → [Updates: `0.97`]
- - `vortex-btrblocks 0.93` → [Updates: `0.97`]
- - `vortex-buffer 0.93` → [Updates: `0.97`]
- - `vortex-edition 0.93` → [Updates: `0.97`]
- - `vortex-io 0.93` → [Updates: `0.97`]
- - `vortex-layout 0.93` → [Updates: `0.97`]
- - `vortex-scan 0.93` → [Updates: `0.97`]
- - `vortex-session 0.93` → [Updates: `0.97`]
+ - `vortex-file 0.93` → [Updates: `0.99`]
+ - `vortex-array 0.93` → [Updates: `0.99`]
+ - `vortex-btrblocks 0.93` → [Updates: `0.99`]
+ - `vortex-buffer 0.93` → [Updates: `0.99`]
+ - `vortex-edition 0.93` → [Updates: `0.99`]
+ - `vortex-io 0.93` → [Updates: `0.99`]
+ - `vortex-layout 0.93` → [Updates: `0.99`]
+ - `vortex-scan 0.93` → [Updates: `0.99`]
+ - `vortex-session 0.93` → [Updates: `0.99`]
  - `futures 0.3` → [Updates: `lock file @ 0.3.34`]
  - `clap 4` → [Updates: `lock file @ 4.6.10`]
  - `png 0.17` → [Updates: `0.18`]
@@ -296,13 +280,13 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>tessera/bench/ecosystems/pyproject.toml (8)</summary>
 
- - `numpy ==2.5.0`
+ - `numpy ==2.5.0` → [Updates: `==2.5.5`]
  - `h5py ==3.16.0`
  - `zarr ==3.2.1` → [Updates: `==3.4.2`]
  - `numcodecs ==0.16.5` → [Updates: `==0.16.6`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
- - `pyarrow ==24.0.0`
+ - `pyarrow ==24.0.0` → [Updates: `==27.0.0`]
  - `uproot ==5.7.4` → [Updates: `==5.7.9`]
 
 </details>
@@ -313,5 +297,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
 ---
 
 - [ ] <!-- manual job -->Check this box to trigger a request for Renovate to run again on this repository
-
+> [!IMPORTANT]
+Mend-hosted Renovate will be moving to a proxy for Maven Central in early 2027.
+>
+>Learn more [about why we're making the change, and the dates we're currently targeting in the announcement thread](https://redirect.github.com/renovatebot/renovate/discussions/48599).
+<hr>
 
