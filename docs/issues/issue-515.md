@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-23T07:01:30Z
+updated: 2026-12-24T01:48:52Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-23T08:18:40.456Z
+synced: 2026-12-24T08:17:28.567Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -86,7 +86,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/libc-0.x-lockfile -->[chore(deps): update rust crate libc to v0.2.192](../pull/641)
  - [ ] <!-- rebase-branch=renovate/object_store-0.x-lockfile -->[chore(deps): update rust crate object_store to v0.14.3](../pull/643)
  - [ ] <!-- rebase-branch=renovate/serde-monorepo -->[chore(deps): update rust crate serde to v1.0.230](../pull/644)
- - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.23](../pull/646)
+ - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.24](../pull/646)
  - [ ] <!-- rebase-branch=renovate/time-0.x-lockfile -->[chore(deps): update rust crate time to v0.3.55](../pull/649)
  - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox to rebase all open PRs at once**
 
@@ -114,7 +114,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `serde_json 1`
  - `serde_jcs 0.2` → [Updates: `0.4`, `1.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
- - `thiserror 2` → [Updates: `lock file @ 2.0.23`]
+ - `thiserror 2` → [Updates: `lock file @ 2.0.24`]
  - `tracing 0.1` → [Updates: `lock file @ 0.1.45`]
  - `tracing-subscriber 0.3` → [Updates: `lock file @ 0.3.24`]
  - `ed25519-dalek 2` → [Updates: `3`]
@@ -282,7 +282,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `numpy ==2.5.0` → [Updates: `==2.5.5`]
  - `h5py ==3.16.0`
- - `zarr ==3.2.1` → [Updates: `==3.4.2`]
+ - `zarr ==3.2.1` → [Updates: `==3.5.0`]
  - `numcodecs ==0.16.5` → [Updates: `==0.16.6`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
