@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-29T11:17:24Z
-updated: 2026-12-23T08:51:27Z
+updated: 2026-12-24T08:51:26Z
 author: github-actions[bot]
 author_url: https://github.com/github-actions[bot]
 url: https://github.com/vig-os/tessera/issues/1049
-comments: 15
+comments: 16
 labels: bug, area:ci
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-24T08:17:28.005Z
+synced: 2026-12-25T08:33:31.044Z
 ---
 
 # [Issue 1049]: [nix flake check: the nightly run on dev failed](https://github.com/vig-os/tessera/issues/1049)
@@ -198,6 +198,18 @@ once a run passes again.
 _Posted on December 23, 2026 at 08:51 AM_
 
 The `nix flake check` run https://github.com/vig-os/tessera/actions/runs/50763872152 (schedule, `dev` at 027d6b3cc2eec75aaa2cc4a3ab0c37108481c6d7) failed.
+
+Its `nix flake check` job names the leg that failed, and that leg's summary names the
+checks. On a nightly, the cause is among the day's merges to dev. Close this issue
+once a run passes again.
+
+---
+
+# [Comment #16]() by [github-actions[bot]]()
+
+_Posted on December 24, 2026 at 08:51 AM_
+
+The `nix flake check` run https://github.com/vig-os/tessera/actions/runs/51015138254 (schedule, `dev` at 027d6b3cc2eec75aaa2cc4a3ab0c37108481c6d7) failed.
 
 Its `nix flake check` job names the leg that failed, and that leg's summary names the
 checks. On a nightly, the cause is among the day's merges to dev. Close this issue
