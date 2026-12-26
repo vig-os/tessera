@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-24T22:36:26Z
+updated: 2026-12-26T03:16:39Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-25T08:33:31.610Z
+synced: 2026-12-26T08:08:47.854Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -142,11 +142,11 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `dicom-transfer-syntax-registry 0.10` → [Updates: `lock file @ 0.10.1`]
  - `hdf5-metno 0.12` → [Updates: `0.15`]
  - `hdf5-metno-sys 0.12` → [Updates: `lock file @ 0.12.8`]
- - `arrow-array =58.4.2` → [Updates: `=60.2.0`]
- - `arrow-buffer =58.4.2` → [Updates: `=60.2.0`]
- - `arrow-schema =58.4.2` → [Updates: `=60.2.0`]
- - `arrow-ipc =58.4.2` → [Updates: `=60.2.0`]
- - `parquet =58.4.2` → [Updates: `=60.2.0`]
+ - `arrow-array =58.4.2` → [Updates: `=60.3.0`]
+ - `arrow-buffer =58.4.2` → [Updates: `=60.3.0`]
+ - `arrow-schema =58.4.2` → [Updates: `=60.3.0`]
+ - `arrow-ipc =58.4.2` → [Updates: `=60.3.0`]
+ - `parquet =58.4.2` → [Updates: `=60.3.0`]
  - `csv =1.4.0`
  - `pyo3 0.29` → [Updates: `0.30`]
  - `pyo3-build-config 0.29` → [Updates: `0.30`]
