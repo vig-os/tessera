@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-10-26T13:46:38Z
-updated: 2026-11-18T14:54:56Z
+updated: 2026-12-26T09:09:47Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/681
-comments: 4
+comments: 6
 labels: bug, priority:backlog, area:io
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-19T09:52:32.399Z
+synced: 2026-12-27T08:10:28.738Z
 ---
 
 # [Issue 681]: [fix(io): Vortex 0.75 writer holds encoded segments until the footer (unbounded per-chunk fan-out)](https://github.com/vig-os/tessera/issues/681)
@@ -104,4 +104,20 @@ _Posted on November 9, 2026 at 03:33 PM_
 
 Re-checked against vortex 0.93.0 (PR #788, #635): **still present**. The chunked layout writer still collects every chunk's write future with no bound, `stream.buffered(usize::MAX).try_collect()` (`vortex-layout/src/layouts/chunked/writer.rs:87`), and the dict layout writer does the same (`vortex-layout/src/layouts/dict/writer.rs:247`). So encoded segments are still held until the footer. Peak memory under 0.93 was **not** measured in #788. The fix here is unchanged by the bump.
 
+
+---
+
+# [Comment #5]() by [gerchowl]()
+
+_Posted on December 26, 2026 at 09:09 AM_
+
+A data point from petsys-rs (exo-pet/petsys-rs#60), at v0.1.0-alpha.9. Encoding a hits table with `BlockEncoder`, the peak memory is about 0.9× the encoded size: 338 MB for 23.5 M hits, 730 MB for 93.9 M hits. This issue documents about 0.4×. For an unpartitioned 30-min run that is about 6.5 GB. Partitioning through `push_table` bounds it per block, but then #(streamed .cidx) applies.
+
+---
+
+# [Comment #6]() by [gerchowl]()
+
+_Posted on December 26, 2026 at 09:09 AM_
+
+Correction to my comment above: "#(streamed .cidx)" refers to #1220.
 
