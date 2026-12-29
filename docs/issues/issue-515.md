@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-28T08:12:53Z
+updated: 2026-12-28T21:54:51Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-28T09:20:25.661Z
+synced: 2026-12-29T09:05:11.655Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -280,7 +280,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>tessera/bench/ecosystems/pyproject.toml (8)</summary>
 
- - `numpy ==2.5.0` → [Updates: `==2.5.5`]
+ - `numpy ==2.5.0` → [Updates: `==2.6.0`]
  - `h5py ==3.16.0`
  - `zarr ==3.2.1` → [Updates: `==3.5.0`]
  - `numcodecs ==0.16.5` → [Updates: `==0.16.6`]
