@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-28T21:54:51Z
+updated: 2026-12-30T00:37:28Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-29T09:05:11.655Z
+synced: 2026-12-30T08:59:06.054Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -34,7 +34,7 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.15
  - [ ] <!-- unlimit-branch=renovate/tokio-tracing-monorepo -->chore(deps): update tokio-tracing monorepo (`tracing`, `tracing-subscriber`)
  - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.131
- - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numpy`, `uproot`, `zarr`)
+ - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numpy`, `zarr`)
  - [ ] <!-- unlimit-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
  - [ ] <!-- unlimit-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
  - [ ] <!-- unlimit-branch=renovate/rayon-1.x-lockfile -->chore(deps): update rust crate rayon to v1.12.0
@@ -78,6 +78,7 @@ The following updates are currently rate-limited. To force their creation now, c
 The following updates have all been created. To force a retry/rebase of any, click on a checkbox below.
 
  - [ ] <!-- rebase-branch=renovate/pypi-numcodecs-vulnerability -->[build(pip): update dependency numcodecs to v0.16.6 [security]](../pull/1219)
+ - [ ] <!-- rebase-branch=renovate/pypi-uproot-vulnerability -->[build(pip): update dependency uproot to v5.7.5 [security]](../pull/1222)
  - [ ] <!-- rebase-branch=renovate/actions-create-github-app-token-digest -->[chore(deps): update actions/create-github-app-token digest to acaece7](../pull/1218)
  - [ ] <!-- rebase-branch=renovate/dtolnay-rust-toolchain-digest -->[chore(deps): update dtolnay/rust-toolchain digest to e3de266](../pull/558)
  - [ ] <!-- rebase-branch=renovate/rust-futures-monorepo -->[chore(deps): update rust crate futures to v0.3.34](../pull/561)
@@ -287,7 +288,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
  - `pyarrow ==24.0.0` → [Updates: `==27.0.0`]
- - `uproot ==5.7.4` → [Updates: `==5.7.9`]
+ - `uproot ==5.7.4` → [Updates: `==5.7.5`]
 
 </details>
 
