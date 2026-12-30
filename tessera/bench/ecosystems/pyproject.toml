@@ -11,7 +11,7 @@ dependencies = [
     "nibabel==5.4.2",
     "pydicom==3.0.2",
     "pyarrow==24.0.0",
-    "uproot==5.7.4",
+    "uproot==5.7.5",
 ]
 
 [tool.uv]
