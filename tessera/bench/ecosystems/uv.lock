@@ -441,7 +441,7 @@ requires-dist = [
     { name = "numpy", specifier = "==2.5.0" },
     { name = "pyarrow", specifier = "==24.0.0" },
     { name = "pydicom", specifier = "==3.0.2" },
-    { name = "uproot", specifier = "==5.7.4" },
+    { name = "uproot", specifier = "==5.7.5" },
     { name = "zarr", specifier = "==3.2.1" },
 ]
 
@@ -456,7 +456,7 @@ wheels = [
 
 [[package]]
 name = "uproot"
-version = "5.7.4"
+version = "5.7.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "awkward" },
@@ -466,9 +466,9 @@ dependencies = [
     { name = "packaging" },
     { name = "xxhash" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ee/f7/b94c612a3db8c4c1d9b7bc4266c6cdfe01fdbc0390f55c1a4e5e5996a51b/uproot-5.7.4.tar.gz", hash = "sha256:ce28909b494f3ce2ae0fc0e5e8d47f5e7db0331d5a1f8162c9919ce37e72b9f3", size = 1014497, upload-time = "2026-04-30T09:11:49.906Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/e6/9739727cc9c9ed95c40c23993eeecd9ea8367d5c36cbea20d97605a49de5/uproot-5.7.5.tar.gz", hash = "sha256:c9a30c8b39ffd30d9f87d7a8ec49a82c3d71fe163161b28e193c83d771119cd6", size = 1025717, upload-time = "2026-07-04T10:43:21.14Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/74/03/d426348a5f13514182c1d1afab2285ec25a94bacc8d2f8d2cc627496754a/uproot-5.7.4-py3-none-any.whl", hash = "sha256:497b7db1592f62edf05404884ec235f6cb804a50382a62c8df5f885d138c3695", size = 397455, upload-time = "2026-04-30T09:11:47.994Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/2c/2fb9b2d992bd9a9c4aed623c0ace167988027ccc7421b178a26a9a40ef50/uproot-5.7.5-py3-none-any.whl", hash = "sha256:25aee18f2d11dda6b26c6d76d84a9bc0f0aa0adeeba60548e47391964edae760", size = 401195, upload-time = "2026-07-04T10:43:19.434Z" },
 ]
 
 [[package]]
