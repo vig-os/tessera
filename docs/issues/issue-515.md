@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-09-29T11:57:48Z
-updated: 2026-12-30T00:37:28Z
+updated: 2026-12-31T06:12:13Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/tessera/issues/515
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-30T08:59:06.054Z
+synced: 2026-12-31T08:57:39.654Z
 ---
 
 # [Issue 515]: [Dependency Dashboard](https://github.com/vig-os/tessera/issues/515)
@@ -31,9 +31,10 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/clap-4.x-lockfile -->chore(deps): update rust crate clap to v4.6.10
  - [ ] <!-- unlimit-branch=renovate/dicom-0.x-lockfile -->chore(deps): update rust crate dicom to v0.10.1
  - [ ] <!-- unlimit-branch=renovate/dicom-transfer-syntax-registry-0.x-lockfile -->chore(deps): update rust crate dicom-transfer-syntax-registry to v0.10.1
+ - [ ] <!-- unlimit-branch=renovate/serde_json-1.x-lockfile -->chore(deps): update rust crate serde_json to v1.0.158
  - [ ] <!-- unlimit-branch=renovate/zarrs-0.x-lockfile -->chore(deps): update rust crate zarrs to v0.23.15
  - [ ] <!-- unlimit-branch=renovate/tokio-tracing-monorepo -->chore(deps): update tokio-tracing monorepo (`tracing`, `tracing-subscriber`)
- - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.131
+ - [ ] <!-- unlimit-branch=renovate/rust-wasm-bindgen-monorepo -->fix(deps): update rust crate wasm-bindgen to v0.2.132
  - [ ] <!-- unlimit-branch=renovate/python-(minor-and-patch) -->build(pip): update python (minor and patch) (`nibabel`, `numpy`, `zarr`)
  - [ ] <!-- unlimit-branch=renovate/criterion-0.x -->chore(deps): update rust crate criterion to 0.8
  - [ ] <!-- unlimit-branch=renovate/proptest-1.x-lockfile -->chore(deps): update rust crate proptest to v1.12.0
@@ -61,7 +62,6 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- unlimit-branch=renovate/vortex-layout-0.x -->fix(deps): update rust crate vortex-layout to 0.99
  - [ ] <!-- unlimit-branch=renovate/vortex-scan-0.x -->fix(deps): update rust crate vortex-scan to 0.99
  - [ ] <!-- unlimit-branch=renovate/vortex-session-0.x -->fix(deps): update rust crate vortex-session to 0.99
- - [ ] <!-- unlimit-branch=renovate/pyarrow-27.x -->build(pip): update dependency pyarrow to v27
  - [ ] <!-- unlimit-branch=renovate/trycmd-1.x -->chore(deps): update rust crate trycmd to v1
  - [ ] <!-- unlimit-branch=renovate/actions-create-github-app-token-3.x -->ci(actions): update actions/create-github-app-token action to v3
  - [ ] <!-- unlimit-branch=renovate/ubuntu-26.x -->ci(actions): update dependency ubuntu to v26
@@ -79,6 +79,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - [ ] <!-- rebase-branch=renovate/pypi-numcodecs-vulnerability -->[build(pip): update dependency numcodecs to v0.16.6 [security]](../pull/1219)
  - [ ] <!-- rebase-branch=renovate/pypi-uproot-vulnerability -->[build(pip): update dependency uproot to v5.7.5 [security]](../pull/1222)
+ - [ ] <!-- rebase-branch=renovate/pypi-pyarrow-vulnerability -->[build(pip): update dependency pyarrow to v26 [security]](../pull/1223)
  - [ ] <!-- rebase-branch=renovate/actions-create-github-app-token-digest -->[chore(deps): update actions/create-github-app-token digest to acaece7](../pull/1218)
  - [ ] <!-- rebase-branch=renovate/dtolnay-rust-toolchain-digest -->[chore(deps): update dtolnay/rust-toolchain digest to e3de266](../pull/558)
  - [ ] <!-- rebase-branch=renovate/rust-futures-monorepo -->[chore(deps): update rust crate futures to v0.3.34](../pull/561)
@@ -86,7 +87,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/libc-0.x-lockfile -->[chore(deps): update rust crate libc to v0.2.192](../pull/641)
  - [ ] <!-- rebase-branch=renovate/object_store-0.x-lockfile -->[chore(deps): update rust crate object_store to v0.14.3](../pull/643)
  - [ ] <!-- rebase-branch=renovate/serde-monorepo -->[chore(deps): update rust crate serde to v1.0.230](../pull/644)
- - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.27](../pull/646)
+ - [ ] <!-- rebase-branch=renovate/thiserror-2.x-lockfile -->[chore(deps): update rust crate thiserror to v2.0.28](../pull/646)
  - [ ] <!-- rebase-branch=renovate/time-0.x-lockfile -->[chore(deps): update rust crate time to v0.3.55](../pull/649)
  - [ ] <!-- rebase-branch=renovate/flate2-1.x-lockfile -->[chore(deps): update rust crate flate2 to v1.2.0](../pull/560)
  - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox to rebase all open PRs at once**
@@ -99,7 +100,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>docs/spikes/897-seal-encoding/Cargo.toml (8)</summary>
 
  - `tessera-core ea2e47aeafe4a509ef3206e0e6f6d90882031945` → [Updates: ``]
- - `serde_json 1`
+ - `serde_json 1` → [Updates: `lock file @ 1.0.158`]
  - `serde_jcs 0.2.0` → [Updates: `0.4.0`, `1.0.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
  - `zip 9` → [Updates: `lock file @ 9.10.1`]
@@ -112,10 +113,10 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>tessera/Cargo.toml (42)</summary>
 
  - `serde 1` → [Updates: `lock file @ 1.0.230`]
- - `serde_json 1`
+ - `serde_json 1` → [Updates: `lock file @ 1.0.158`]
  - `serde_jcs 0.2` → [Updates: `0.4`, `1.0`]
  - `blake3 1` → [Updates: `lock file @ 1.8.9`]
- - `thiserror 2` → [Updates: `lock file @ 2.0.27`]
+ - `thiserror 2` → [Updates: `lock file @ 2.0.28`]
  - `tracing 0.1` → [Updates: `lock file @ 0.1.45`]
  - `tracing-subscriber 0.3` → [Updates: `lock file @ 0.3.24`]
  - `ed25519-dalek 2` → [Updates: `3`]
@@ -194,7 +195,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>tessera/crates/tessera-wasm/Cargo.toml (1)</summary>
 
- - `wasm-bindgen =0.2.121` → [Updates: `=0.2.131`]
+ - `wasm-bindgen =0.2.121` → [Updates: `=0.2.132`]
 
 </details>
 
@@ -287,7 +288,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `numcodecs ==0.16.5` → [Updates: `==0.16.6`]
  - `nibabel ==5.4.2` → [Updates: `==5.5.0`]
  - `pydicom ==3.0.2`
- - `pyarrow ==24.0.0` → [Updates: `==27.0.0`]
+ - `pyarrow ==24.0.0` → [Updates: `==26.0.1`]
  - `uproot ==5.7.4` → [Updates: `==5.7.5`]
 
 </details>
