@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-12-31T08:47:33Z
-updated: 2026-12-31T08:49:16Z
+updated: 2026-12-31T08:58:21Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/tessera/issues/1224
-comments: 1
+comments: 2
 labels: none
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-31T08:57:37.990Z
+synced: 2027-01-01T09:17:22.756Z
 ---
 
 # [Issue 1224]: [docs(book): no guide for writing your own decoder in Rust; the parallel SequencedTable writer can't be found from the docs](https://github.com/vig-os/tessera/issues/1224)
@@ -65,5 +65,18 @@ What we would like:
 4. **Any batch size accepted**, including uneven and empty batches, since a decoder's natural unit rarely matches a row group.
 
 One thing has to stay with the consumer: the row order, given as batch numbers when several threads produce the data. Tessera can't infer it.
+
+
+---
+
+# [Comment #2]() by [gerchowl]()
+
+_Posted on December 31, 2026 at 08:58 AM_
+
+A correction, and what happened when we tested it.
+
+**Correction:** SPEC §5b is clearer than this issue suggests. Streaming writers must partition above `BLOCK_ROWS`, but a low-level constructor may write one block of any row count from data already in memory, and readers must accept it. So an oversized single block isn't forbidden in general, and refusing it everywhere (point 5 of the issue, point 3 of my comment) would break that rule. The narrower question is whether `encode_streaming_to`, a streaming function, should refuse it or at least warn about it.
+
+**Confirmed on real data:** our decoder, built on `encode_streaming_to` and `pack_streaming_verified`, sealed tables of 35.6 M and 188 M rows as single blocks. Everything returned success, and verification passed. Peak RSS was 502 MiB and 2 260 MiB for 397 MB and 2.10 GB of output, about 1.1 to 1.3 times the encoded size for the whole process. The rustdoc's figure of 0.4 counts only the encoder's anonymous memory (#681), so the two aren't directly comparable, but a consumer who reads "bounded-memory" would not expect either. We are moving to the partitioned writer.
 
 
