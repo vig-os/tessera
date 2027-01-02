@@ -10,7 +10,7 @@ dependencies = [
     "numcodecs==0.16.5",
     "nibabel==5.4.2",
     "pydicom==3.0.2",
-    "pyarrow==24.0.0",
+    "pyarrow==26.0.1",
     "uproot==5.7.4",
 ]
 
